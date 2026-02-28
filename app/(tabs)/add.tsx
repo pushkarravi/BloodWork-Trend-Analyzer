@@ -191,7 +191,7 @@ export default function AddScreen() {
         });
       } else {
         fileBase64 = await FileSystem.readAsStringAsync(asset.uri, {
-          encoding: FileSystem.EncodingType.Base64,
+          encoding: "base64",
         });
       }
 
