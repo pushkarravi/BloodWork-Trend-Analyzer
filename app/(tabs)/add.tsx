@@ -15,7 +15,6 @@ import { useMutation } from "@tanstack/react-query";
 import { router } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
 import * as DocumentPicker from "expo-document-picker";
-import * as FileSystem from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
@@ -176,24 +175,17 @@ export default function AddScreen() {
       setScanning(true);
       setMode("scan");
 
-      let fileBase64: string;
-      if (Platform.OS === "web") {
-        const response = await fetch(asset.uri);
-        const blob = await response.blob();
-        fileBase64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const dataUrl = reader.result as string;
-            resolve(dataUrl.split(",")[1]);
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-      } else {
-        fileBase64 = await FileSystem.readAsStringAsync(asset.uri, {
-          encoding: "base64",
-        });
-      }
+      const response = await fetch(asset.uri);
+      const blob = await response.blob();
+      const fileBase64 = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const dataUrl = reader.result as string;
+          resolve(dataUrl.split(",")[1]);
+        };
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
 
       const res = await apiRequest("POST", "/api/parse-lab-report", {
         imageBase64: fileBase64,
