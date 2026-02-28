@@ -14,6 +14,8 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useMutation } from "@tanstack/react-query";
 import { router } from "expo-router";
 import * as ImagePicker from "expo-image-picker";
+import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
@@ -160,6 +162,73 @@ export default function AddScreen() {
     }
   }, []);
 
+  const handleUploadPdf = useCallback(async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: "application/pdf",
+        copyToCacheDirectory: true,
+      });
+
+      if (result.canceled || !result.assets || result.assets.length === 0) return;
+
+      const asset = result.assets[0];
+
+      setScanning(true);
+      setMode("scan");
+
+      let fileBase64: string;
+      if (Platform.OS === "web") {
+        const response = await fetch(asset.uri);
+        const blob = await response.blob();
+        fileBase64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const dataUrl = reader.result as string;
+            resolve(dataUrl.split(",")[1]);
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
+      } else {
+        fileBase64 = await FileSystem.readAsStringAsync(asset.uri, {
+          encoding: FileSystem.EncodingType.Base64,
+        });
+      }
+
+      const res = await apiRequest("POST", "/api/parse-lab-report", {
+        imageBase64: fileBase64,
+        mimeType: "application/pdf",
+      });
+      const parsed = await res.json();
+
+      if (parsed.testDate) setTestDate(parsed.testDate.split("T")[0]);
+      if (parsed.labName) setLabName(parsed.labName);
+
+      if (parsed.results && parsed.results.length > 0) {
+        setResults(
+          parsed.results.map((r: any) => ({
+            biomarkerName: r.biomarkerName || "",
+            biomarkerCategory: r.biomarkerCategory || "Other",
+            value: r.value?.toString() || "",
+            unit: r.unit || "",
+            referenceMin: r.referenceMin?.toString() || "",
+            referenceMax: r.referenceMax?.toString() || "",
+          })),
+        );
+        setMode("review");
+        if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } else {
+        Alert.alert("No results found", "Could not extract biomarker data from this PDF. Try a different file.");
+        setMode("choose");
+      }
+    } catch (err: any) {
+      Alert.alert("Upload Failed", err.message || "Failed to process the PDF file.");
+      setMode("choose");
+    } finally {
+      setScanning(false);
+    }
+  }, []);
+
   const addBiomarker = useCallback((biomarker: typeof COMMON_BIOMARKERS[0]) => {
     setResults((prev) => [
       ...prev,
@@ -201,7 +270,7 @@ export default function AddScreen() {
       <View style={[styles.centerContainer, { paddingTop: insets.top + webTopInset }]}>
         <ActivityIndicator size="large" color={Colors.primary} />
         <Text style={styles.scanningText}>Analyzing your lab report...</Text>
-        <Text style={styles.scanningSubtext}>This may take a few seconds</Text>
+        <Text style={styles.scanningSubtext}>AI is extracting biomarker data. This may take a few seconds.</Text>
       </View>
     );
   }
@@ -245,6 +314,20 @@ export default function AddScreen() {
           <View style={styles.optionInfo}>
             <Text style={styles.optionTitle}>Upload Image</Text>
             <Text style={styles.optionDesc}>Select a photo of your lab report from your gallery</Text>
+          </View>
+          <Feather name="chevron-right" size={20} color={Colors.textTertiary} />
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [styles.optionCard, pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] }]}
+          onPress={handleUploadPdf}
+        >
+          <View style={[styles.optionIcon, { backgroundColor: "#FFF3E0" }]}>
+            <Ionicons name="document-text" size={28} color="#E65100" />
+          </View>
+          <View style={styles.optionInfo}>
+            <Text style={styles.optionTitle}>Upload PDF</Text>
+            <Text style={styles.optionDesc}>Select a PDF lab report file for AI-powered extraction</Text>
           </View>
           <Feather name="chevron-right" size={20} color={Colors.textTertiary} />
         </Pressable>
