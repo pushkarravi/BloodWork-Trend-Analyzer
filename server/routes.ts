@@ -1,11 +1,368 @@
-import type { Express } from "express";
+import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "node:http";
+import { GoogleGenAI } from "@google/genai";
+import { storage } from "./storage";
+
+const ai = new GoogleGenAI({
+  apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
+  httpOptions: {
+    apiVersion: "",
+    baseUrl: process.env.AI_INTEGRATIONS_GEMINI_BASE_URL,
+  },
+});
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  // put application routes here
-  // prefix all routes with /api
+  app.get("/api/sessions", async (_req: Request, res: Response) => {
+    try {
+      const sessions = await storage.getSessions();
+      res.json(sessions);
+    } catch (error) {
+      console.error("Error fetching sessions:", error);
+      res.status(500).json({ error: "Failed to fetch sessions" });
+    }
+  });
+
+  app.get("/api/sessions/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const session = await storage.getSession(id);
+      if (!session) return res.status(404).json({ error: "Session not found" });
+      const results = await storage.getResultsBySession(id);
+      res.json({ ...session, results });
+    } catch (error) {
+      console.error("Error fetching session:", error);
+      res.status(500).json({ error: "Failed to fetch session" });
+    }
+  });
+
+  app.post("/api/sessions", async (req: Request, res: Response) => {
+    try {
+      const { testDate, labName, notes, results } = req.body;
+      const session = await storage.createSession({
+        testDate: new Date(testDate),
+        labName,
+        notes,
+      });
+
+      let createdResults: any[] = [];
+      if (results && results.length > 0) {
+        const resultsWithSession = results.map((r: any) => ({
+          ...r,
+          sessionId: session.id,
+          status: calculateStatus(r.value, r.referenceMin, r.referenceMax),
+        }));
+        createdResults = await storage.createResults(resultsWithSession);
+      }
+
+      res.status(201).json({ ...session, results: createdResults });
+    } catch (error) {
+      console.error("Error creating session:", error);
+      res.status(500).json({ error: "Failed to create session" });
+    }
+  });
+
+  app.delete("/api/sessions/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      await storage.deleteSession(id);
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting session:", error);
+      res.status(500).json({ error: "Failed to delete session" });
+    }
+  });
+
+  app.get("/api/results", async (_req: Request, res: Response) => {
+    try {
+      const results = await storage.getAllResults();
+      res.json(results);
+    } catch (error) {
+      console.error("Error fetching results:", error);
+      res.status(500).json({ error: "Failed to fetch results" });
+    }
+  });
+
+  app.get(
+    "/api/results/biomarker/:name",
+    async (req: Request, res: Response) => {
+      try {
+        const results = await storage.getResultsByBiomarker(req.params.name);
+        res.json(results);
+      } catch (error) {
+        console.error("Error fetching biomarker results:", error);
+        res.status(500).json({ error: "Failed to fetch biomarker results" });
+      }
+    },
+  );
+
+  app.post("/api/parse-lab-report", async (req: Request, res: Response) => {
+    try {
+      const { imageBase64, mimeType } = req.body;
+      if (!imageBase64) {
+        return res.status(400).json({ error: "Image data is required" });
+      }
+
+      const prompt = `You are a medical lab report parser. Analyze this lab report image and extract all biomarker results.
+
+For each biomarker found, return a JSON array with objects containing:
+- "biomarkerName": the standard name of the biomarker (e.g., "Total Cholesterol", "Glucose", "Hemoglobin A1c")
+- "biomarkerCategory": one of these categories: "Lipid Panel", "Metabolic Panel", "Complete Blood Count", "Liver Panel", "Kidney Panel", "Thyroid Panel", "Hormone Panel", "Vitamin & Mineral", "Inflammation", "Cardiac", "Iron Studies", "Diabetes", "Other"
+- "value": the numeric value as a number
+- "unit": the unit of measurement (e.g., "mg/dL", "mmol/L", "%")
+- "referenceMin": the lower bound of the reference range (number or null)
+- "referenceMax": the upper bound of the reference range (number or null)
+
+Also extract:
+- "labName": the name of the laboratory if visible
+- "testDate": the date of the test in ISO format if visible
+
+Return ONLY valid JSON in this format:
+{
+  "labName": "string or null",
+  "testDate": "ISO date string or null",
+  "results": [array of biomarker objects]
+}`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  data: imageBase64,
+                  mimeType: mimeType || "image/jpeg",
+                },
+              },
+            ],
+          },
+        ],
+      });
+
+      const text = response.text || "";
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        return res
+          .status(422)
+          .json({ error: "Could not parse lab report. Please try again." });
+      }
+
+      const parsed = JSON.parse(jsonMatch[0]);
+      res.json(parsed);
+    } catch (error) {
+      console.error("Error parsing lab report:", error);
+      res.status(500).json({ error: "Failed to parse lab report" });
+    }
+  });
+
+  app.post("/api/action-plan", async (req: Request, res: Response) => {
+    try {
+      const { results } = req.body;
+
+      const outOfRange = results.filter(
+        (r: any) => r.status === "high" || r.status === "low" || r.status === "critical",
+      );
+
+      const prompt = `You are a health advisor AI. Based on these blood work results, create a personalized daily action plan.
+
+Blood work results that need attention:
+${JSON.stringify(outOfRange, null, 2)}
+
+All results:
+${JSON.stringify(results.slice(0, 30), null, 2)}
+
+Create a practical daily action plan with 5-8 specific, actionable recommendations. Each recommendation should include:
+- A brief title (3-5 words)
+- A specific action description (1-2 sentences)
+- The category: "nutrition", "exercise", "supplement", "lifestyle", "medical"
+- Priority: "high", "medium", "low"
+- Which biomarker(s) it addresses
+
+Return ONLY valid JSON array:
+[
+  {
+    "title": "string",
+    "description": "string",
+    "category": "string",
+    "priority": "string",
+    "biomarkers": ["string"]
+  }
+]`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: prompt,
+      });
+
+      const text = response.text || "";
+      const jsonMatch = text.match(/\[[\s\S]*\]/);
+      if (!jsonMatch) {
+        return res.status(422).json({ error: "Could not generate action plan" });
+      }
+
+      const plan = JSON.parse(jsonMatch[0]);
+      res.json(plan);
+    } catch (error) {
+      console.error("Error generating action plan:", error);
+      res.status(500).json({ error: "Failed to generate action plan" });
+    }
+  });
+
+  app.post("/api/biomarker-info", async (req: Request, res: Response) => {
+    try {
+      const { biomarkerName } = req.body;
+
+      const prompt = `Provide educational information about the blood biomarker "${biomarkerName}".
+
+Return ONLY valid JSON:
+{
+  "name": "${biomarkerName}",
+  "fullName": "full medical name",
+  "description": "2-3 sentence description of what this biomarker measures",
+  "importance": "2-3 sentences about why this biomarker matters for health",
+  "highMeaning": "What high values typically indicate (2 sentences)",
+  "lowMeaning": "What low values typically indicate (2 sentences)",
+  "longTermImpact": "Long-term health implications of abnormal levels (2-3 sentences)",
+  "tips": ["3-4 practical tips to maintain healthy levels"]
+}`;
+
+      const response = await ai.models.generateContent({
+        model: "gemini-2.5-flash",
+        contents: prompt,
+      });
+
+      const text = response.text || "";
+      const jsonMatch = text.match(/\{[\s\S]*\}/);
+      if (!jsonMatch) {
+        return res.status(422).json({ error: "Could not get biomarker info" });
+      }
+
+      const info = JSON.parse(jsonMatch[0]);
+      res.json(info);
+    } catch (error) {
+      console.error("Error getting biomarker info:", error);
+      res.status(500).json({ error: "Failed to get biomarker info" });
+    }
+  });
+
+  app.post("/api/phenotypic-age", async (req: Request, res: Response) => {
+    try {
+      const { chronologicalAge, biomarkers } = req.body;
+
+      const albumin = biomarkers.albumin;
+      const creatinine = biomarkers.creatinine;
+      const glucose = biomarkers.glucose;
+      const crp = biomarkers.crp;
+      const lymphocytePercent = biomarkers.lymphocytePercent;
+      const mcv = biomarkers.mcv;
+      const rdw = biomarkers.rdw;
+      const alkalinePhosphatase = biomarkers.alkalinePhosphatase;
+      const wbc = biomarkers.wbc;
+
+      if (
+        albumin == null ||
+        creatinine == null ||
+        glucose == null ||
+        crp == null ||
+        lymphocytePercent == null ||
+        mcv == null ||
+        rdw == null ||
+        alkalinePhosphatase == null ||
+        wbc == null ||
+        chronologicalAge == null
+      ) {
+        return res.status(400).json({
+          error: "Missing required biomarkers for phenotypic age calculation",
+          required: [
+            "albumin",
+            "creatinine",
+            "glucose",
+            "crp",
+            "lymphocytePercent",
+            "mcv",
+            "rdw",
+            "alkalinePhosphatase",
+            "wbc",
+          ],
+        });
+      }
+
+      const xb =
+        -19.9067 +
+        -0.0336 * albumin +
+        0.0095 * creatinine +
+        0.1953 * glucose * 0.0555 +
+        0.0954 * Math.log(crp) +
+        -0.012 * lymphocytePercent +
+        0.0268 * mcv +
+        0.3306 * rdw +
+        0.00188 * alkalinePhosphatase +
+        0.0554 * wbc +
+        0.0804 * chronologicalAge;
+
+      const mortalityRisk =
+        1 - Math.exp((-1.51714 * Math.exp(xb)) / 0.0076927);
+
+      const phenoAge =
+        141.50225 +
+        Math.log(-0.00553 * Math.log(1 - mortalityRisk)) / 0.090165;
+
+      const ageDifference = phenoAge - chronologicalAge;
+
+      res.json({
+        phenotypicAge: Math.round(phenoAge * 10) / 10,
+        chronologicalAge,
+        ageDifference: Math.round(ageDifference * 10) / 10,
+        interpretation:
+          ageDifference <= -5
+            ? "excellent"
+            : ageDifference <= 0
+              ? "good"
+              : ageDifference <= 5
+                ? "fair"
+                : "poor",
+      });
+    } catch (error) {
+      console.error("Error calculating phenotypic age:", error);
+      res.status(500).json({ error: "Failed to calculate phenotypic age" });
+    }
+  });
 
   const httpServer = createServer(app);
-
   return httpServer;
+}
+
+function calculateStatus(
+  value: number,
+  refMin: number | null | undefined,
+  refMax: number | null | undefined,
+): string {
+  if (refMin == null && refMax == null) return "normal";
+
+  if (refMin != null && refMax != null) {
+    const range = refMax - refMin;
+    const criticalLow = refMin - range * 0.3;
+    const criticalHigh = refMax + range * 0.3;
+
+    if (value < criticalLow || value > criticalHigh) return "critical";
+    if (value < refMin) return "low";
+    if (value > refMax) return "high";
+    return "normal";
+  }
+
+  if (refMin != null) {
+    if (value < refMin * 0.7) return "critical";
+    if (value < refMin) return "low";
+    return "normal";
+  }
+
+  if (refMax != null) {
+    if (value > refMax * 1.3) return "critical";
+    if (value > refMax) return "high";
+    return "normal";
+  }
+
+  return "normal";
 }

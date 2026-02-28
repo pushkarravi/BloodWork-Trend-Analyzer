@@ -1,0 +1,268 @@
+import React, { useState } from "react";
+import {
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  Pressable,
+  ActivityIndicator,
+  Platform,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useQuery, useMutation } from "@tanstack/react-query";
+import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
+import * as Haptics from "expo-haptics";
+import Colors from "@/constants/colors";
+import { apiRequest } from "@/lib/query-client";
+
+const CATEGORY_ICONS: Record<string, { name: string; color: string; bg: string }> = {
+  nutrition: { name: "nutrition", color: "#2E7D32", bg: "#E8F5E9" },
+  exercise: { name: "run", color: "#1565C0", bg: "#E3F2FD" },
+  supplement: { name: "pill", color: "#7B1FA2", bg: "#F3E5F5" },
+  lifestyle: { name: "sleep", color: "#E65100", bg: "#FFF3E0" },
+  medical: { name: "medical-bag", color: "#C62828", bg: "#FFEBEE" },
+};
+
+export default function PlanScreen() {
+  const insets = useSafeAreaInsets();
+  const webTopInset = Platform.OS === "web" ? 67 : 0;
+
+  const [plan, setPlan] = useState<any[]>([]);
+  const [completedItems, setCompletedItems] = useState<Set<number>>(new Set());
+
+  const { data: results } = useQuery<any[]>({
+    queryKey: ["/api/results"],
+  });
+
+  const generateMutation = useMutation({
+    mutationFn: async () => {
+      if (!results || results.length === 0) throw new Error("No blood work data to generate plan from");
+      const latestResults = new Map<string, any>();
+      for (const r of results) {
+        if (!latestResults.has(r.biomarkerName)) latestResults.set(r.biomarkerName, r);
+      }
+      const res = await apiRequest("POST", "/api/action-plan", {
+        results: Array.from(latestResults.values()),
+      });
+      return res.json();
+    },
+    onSuccess: (data) => {
+      setPlan(data);
+      setCompletedItems(new Set());
+      if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    },
+  });
+
+  const toggleComplete = (index: number) => {
+    setCompletedItems((prev) => {
+      const next = new Set(prev);
+      if (next.has(index)) next.delete(index);
+      else next.add(index);
+      return next;
+    });
+    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  };
+
+  const progress = plan.length > 0 ? (completedItems.size / plan.length) * 100 : 0;
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={{
+        paddingTop: insets.top + webTopInset + 16,
+        paddingBottom: Platform.OS === "web" ? 34 + 84 : 100,
+      }}
+      contentInsetAdjustmentBehavior="automatic"
+    >
+      <View style={styles.header}>
+        <Text style={styles.title}>Action Plan</Text>
+        <Text style={styles.subtitle}>AI-powered health recommendations</Text>
+      </View>
+
+      {plan.length === 0 ? (
+        <View style={styles.emptyState}>
+          <View style={styles.emptyIcon}>
+            <MaterialCommunityIcons name="clipboard-check-outline" size={48} color={Colors.primaryLight} />
+          </View>
+          <Text style={styles.emptyTitle}>Your Daily Health Plan</Text>
+          <Text style={styles.emptySubtitle}>
+            Generate a personalized action plan based on your blood work results
+          </Text>
+          <Pressable
+            style={({ pressed }) => [
+              styles.generateButton,
+              pressed && { opacity: 0.9 },
+              generateMutation.isPending && { opacity: 0.6 },
+              (!results || results.length === 0) && { opacity: 0.4 },
+            ]}
+            onPress={() => generateMutation.mutate()}
+            disabled={generateMutation.isPending || !results || results.length === 0}
+          >
+            {generateMutation.isPending ? (
+              <ActivityIndicator color={Colors.textInverse} />
+            ) : (
+              <>
+                <Ionicons name="sparkles" size={18} color={Colors.textInverse} />
+                <Text style={styles.generateText}>Generate Plan</Text>
+              </>
+            )}
+          </Pressable>
+          {(!results || results.length === 0) && (
+            <Text style={styles.noDataText}>Add blood work results first to generate a plan</Text>
+          )}
+          {generateMutation.isError && (
+            <Text style={styles.errorText}>
+              {(generateMutation.error as any)?.message || "Failed to generate plan"}
+            </Text>
+          )}
+        </View>
+      ) : (
+        <>
+          <View style={styles.progressCard}>
+            <View style={styles.progressHeader}>
+              <Text style={styles.progressTitle}>Today's Progress</Text>
+              <Text style={styles.progressPercent}>{Math.round(progress)}%</Text>
+            </View>
+            <View style={styles.progressTrack}>
+              <View style={[styles.progressFill, { width: `${progress}%` }]} />
+            </View>
+            <Text style={styles.progressSubtext}>
+              {completedItems.size} of {plan.length} completed
+            </Text>
+          </View>
+
+          {plan.map((item: any, index: number) => {
+            const isComplete = completedItems.has(index);
+            const cat = CATEGORY_ICONS[item.category] || CATEGORY_ICONS.lifestyle;
+
+            return (
+              <Pressable
+                key={index}
+                style={({ pressed }) => [
+                  styles.planItem,
+                  isComplete && styles.planItemComplete,
+                  pressed && { opacity: 0.8 },
+                ]}
+                onPress={() => toggleComplete(index)}
+              >
+                <Pressable
+                  style={[styles.checkbox, isComplete && styles.checkboxChecked]}
+                  onPress={() => toggleComplete(index)}
+                >
+                  {isComplete && <Feather name="check" size={14} color={Colors.textInverse} />}
+                </Pressable>
+
+                <View style={styles.planItemContent}>
+                  <View style={styles.planItemHeader}>
+                    <Text style={[styles.planItemTitle, isComplete && styles.planItemTitleComplete]}>
+                      {item.title}
+                    </Text>
+                    <View style={[styles.priorityBadge, {
+                      backgroundColor: item.priority === "high" ? Colors.criticalBg :
+                        item.priority === "medium" ? Colors.warningBg : Colors.successBg,
+                    }]}>
+                      <Text style={[styles.priorityText, {
+                        color: item.priority === "high" ? Colors.statusRed :
+                          item.priority === "medium" ? Colors.statusYellow : Colors.statusGreen,
+                      }]}>
+                        {item.priority}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={[styles.planItemDesc, isComplete && styles.planItemDescComplete]}>
+                    {item.description}
+                  </Text>
+                  {item.biomarkers && item.biomarkers.length > 0 && (
+                    <View style={styles.biomarkerTags}>
+                      {item.biomarkers.slice(0, 3).map((b: string, bi: number) => (
+                        <View key={bi} style={styles.biomarkerTag}>
+                          <Text style={styles.biomarkerTagText}>{b}</Text>
+                        </View>
+                      ))}
+                    </View>
+                  )}
+                </View>
+              </Pressable>
+            );
+          })}
+
+          <Pressable
+            style={({ pressed }) => [styles.regenerateButton, pressed && { opacity: 0.7 }]}
+            onPress={() => generateMutation.mutate()}
+            disabled={generateMutation.isPending}
+          >
+            {generateMutation.isPending ? (
+              <ActivityIndicator color={Colors.primary} size="small" />
+            ) : (
+              <>
+                <Ionicons name="refresh" size={16} color={Colors.primary} />
+                <Text style={styles.regenerateText}>Regenerate Plan</Text>
+              </>
+            )}
+          </Pressable>
+        </>
+      )}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  header: { paddingHorizontal: 20, marginBottom: 20 },
+  title: { fontSize: 28, fontWeight: "700" as const, color: Colors.text },
+  subtitle: { fontSize: 14, color: Colors.textSecondary, marginTop: 2 },
+  emptyState: { alignItems: "center", paddingHorizontal: 40, paddingTop: 60 },
+  emptyIcon: {
+    width: 100, height: 100, borderRadius: 50,
+    backgroundColor: Colors.secondary, alignItems: "center", justifyContent: "center", marginBottom: 20,
+  },
+  emptyTitle: { fontSize: 20, fontWeight: "600" as const, color: Colors.text, marginBottom: 8 },
+  emptySubtitle: { fontSize: 15, color: Colors.textSecondary, textAlign: "center", lineHeight: 22, marginBottom: 24 },
+  generateButton: {
+    flexDirection: "row", alignItems: "center", backgroundColor: Colors.primary,
+    paddingHorizontal: 24, paddingVertical: 14, borderRadius: 14, gap: 8,
+  },
+  generateText: { color: Colors.textInverse, fontSize: 16, fontWeight: "600" as const },
+  noDataText: { fontSize: 13, color: Colors.textTertiary, marginTop: 12 },
+  errorText: { fontSize: 13, color: Colors.statusRed, marginTop: 12 },
+  progressCard: {
+    backgroundColor: Colors.card, borderRadius: 16, padding: 18,
+    marginHorizontal: 20, marginBottom: 20,
+    borderWidth: 1, borderColor: Colors.cardBorder,
+  },
+  progressHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 10 },
+  progressTitle: { fontSize: 16, fontWeight: "600" as const, color: Colors.text },
+  progressPercent: { fontSize: 16, fontWeight: "700" as const, color: Colors.primary },
+  progressTrack: { height: 6, backgroundColor: Colors.surfaceElevated, borderRadius: 3, overflow: "hidden" },
+  progressFill: { height: 6, backgroundColor: Colors.primary, borderRadius: 3 },
+  progressSubtext: { fontSize: 12, color: Colors.textTertiary, marginTop: 8 },
+  planItem: {
+    flexDirection: "row", backgroundColor: Colors.card, borderRadius: 14,
+    padding: 14, marginHorizontal: 20, marginBottom: 10,
+    borderWidth: 1, borderColor: Colors.cardBorder, alignItems: "flex-start",
+  },
+  planItemComplete: { opacity: 0.6 },
+  checkbox: {
+    width: 24, height: 24, borderRadius: 12,
+    borderWidth: 2, borderColor: Colors.border,
+    alignItems: "center", justifyContent: "center", marginRight: 12, marginTop: 2,
+  },
+  checkboxChecked: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  planItemContent: { flex: 1 },
+  planItemHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 4 },
+  planItemTitle: { fontSize: 15, fontWeight: "600" as const, color: Colors.text, flex: 1 },
+  planItemTitleComplete: { textDecorationLine: "line-through" },
+  planItemDesc: { fontSize: 13, color: Colors.textSecondary, lineHeight: 19, marginBottom: 8 },
+  planItemDescComplete: { textDecorationLine: "line-through" },
+  priorityBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
+  priorityText: { fontSize: 10, fontWeight: "600" as const, textTransform: "uppercase" as const },
+  biomarkerTags: { flexDirection: "row", flexWrap: "wrap", gap: 4 },
+  biomarkerTag: { backgroundColor: Colors.surfaceElevated, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 6 },
+  biomarkerTagText: { fontSize: 11, color: Colors.textSecondary },
+  regenerateButton: {
+    flexDirection: "row", alignItems: "center", justifyContent: "center",
+    paddingVertical: 14, marginHorizontal: 20, marginTop: 8, gap: 6,
+    borderRadius: 14, backgroundColor: Colors.secondary,
+  },
+  regenerateText: { fontSize: 14, fontWeight: "600" as const, color: Colors.primary },
+});

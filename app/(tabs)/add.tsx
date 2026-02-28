@@ -1,0 +1,568 @@
+import React, { useState, useCallback } from "react";
+import {
+  StyleSheet,
+  Text,
+  View,
+  ScrollView,
+  Pressable,
+  TextInput,
+  Alert,
+  ActivityIndicator,
+  Platform,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useMutation } from "@tanstack/react-query";
+import { router } from "expo-router";
+import * as ImagePicker from "expo-image-picker";
+import * as Haptics from "expo-haptics";
+import { Feather, Ionicons } from "@expo/vector-icons";
+import Colors from "@/constants/colors";
+import { apiRequest } from "@/lib/query-client";
+import { queryClient } from "@/lib/query-client";
+import { COMMON_BIOMARKERS, searchBiomarkers } from "@/constants/biomarkers";
+
+interface PendingResult {
+  biomarkerName: string;
+  biomarkerCategory: string;
+  value: string;
+  unit: string;
+  referenceMin: string;
+  referenceMax: string;
+}
+
+export default function AddScreen() {
+  const insets = useSafeAreaInsets();
+  const webTopInset = Platform.OS === "web" ? 67 : 0;
+
+  const [mode, setMode] = useState<"choose" | "scan" | "manual" | "review">("choose");
+  const [scanning, setScanning] = useState(false);
+  const [testDate, setTestDate] = useState(new Date().toISOString().split("T")[0]);
+  const [labName, setLabName] = useState("");
+  const [results, setResults] = useState<PendingResult[]>([]);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showSearch, setShowSearch] = useState(false);
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const payload = {
+        testDate: new Date(testDate).toISOString(),
+        labName: labName || null,
+        notes: null,
+        results: results
+          .filter((r) => r.value.trim() !== "")
+          .map((r) => ({
+            biomarkerName: r.biomarkerName,
+            biomarkerCategory: r.biomarkerCategory,
+            value: parseFloat(r.value),
+            unit: r.unit,
+            referenceMin: r.referenceMin ? parseFloat(r.referenceMin) : null,
+            referenceMax: r.referenceMax ? parseFloat(r.referenceMax) : null,
+          })),
+      };
+      const res = await apiRequest("POST", "/api/sessions", payload);
+      return res.json();
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/results"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/sessions"] });
+      if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setMode("choose");
+      setResults([]);
+      setLabName("");
+      setTestDate(new Date().toISOString().split("T")[0]);
+      Alert.alert("Saved", "Blood work results saved successfully.");
+    },
+    onError: (err: any) => {
+      Alert.alert("Error", err.message || "Failed to save results");
+    },
+  });
+
+  const handleScanPhoto = useCallback(async (source: "camera" | "library") => {
+    try {
+      let result;
+      if (source === "camera") {
+        const perm = await ImagePicker.requestCameraPermissionsAsync();
+        if (!perm.granted) {
+          if (!perm.canAskAgain) {
+            Alert.alert(
+              "Camera Access Required",
+              "Camera permission was denied. Please enable it in your device Settings to scan lab reports.",
+            );
+          } else {
+            Alert.alert("Permission needed", "Camera access is required to scan lab reports.");
+          }
+          return;
+        }
+        result = await ImagePicker.launchCameraAsync({
+          mediaTypes: ["images"],
+          quality: 0.8,
+          base64: true,
+        });
+      } else {
+        const mediaPerm = await ImagePicker.requestMediaLibraryPermissionsAsync();
+        if (!mediaPerm.granted) {
+          if (!mediaPerm.canAskAgain) {
+            Alert.alert(
+              "Photo Access Required",
+              "Photo library permission was denied. Please enable it in your device Settings.",
+            );
+          } else {
+            Alert.alert("Permission needed", "Photo library access is required to select lab reports.");
+          }
+          return;
+        }
+        result = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ["images"],
+          quality: 0.8,
+          base64: true,
+        });
+      }
+
+      if (result.canceled || !result.assets[0]?.base64) return;
+
+      setScanning(true);
+      setMode("scan");
+
+      const asset = result.assets[0];
+      const mimeType = asset.mimeType || "image/jpeg";
+
+      const res = await apiRequest("POST", "/api/parse-lab-report", {
+        imageBase64: asset.base64,
+        mimeType,
+      });
+      const parsed = await res.json();
+
+      if (parsed.testDate) setTestDate(parsed.testDate.split("T")[0]);
+      if (parsed.labName) setLabName(parsed.labName);
+
+      if (parsed.results && parsed.results.length > 0) {
+        setResults(
+          parsed.results.map((r: any) => ({
+            biomarkerName: r.biomarkerName || "",
+            biomarkerCategory: r.biomarkerCategory || "Other",
+            value: r.value?.toString() || "",
+            unit: r.unit || "",
+            referenceMin: r.referenceMin?.toString() || "",
+            referenceMax: r.referenceMax?.toString() || "",
+          })),
+        );
+        setMode("review");
+        if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } else {
+        Alert.alert("No results found", "Could not extract biomarker data from this image. Try a clearer photo.");
+        setMode("choose");
+      }
+    } catch (err: any) {
+      Alert.alert("Scan Failed", err.message || "Failed to process the image.");
+      setMode("choose");
+    } finally {
+      setScanning(false);
+    }
+  }, []);
+
+  const addBiomarker = useCallback((biomarker: typeof COMMON_BIOMARKERS[0]) => {
+    setResults((prev) => [
+      ...prev,
+      {
+        biomarkerName: biomarker.name,
+        biomarkerCategory: biomarker.category,
+        value: "",
+        unit: biomarker.unit,
+        referenceMin: biomarker.referenceMin?.toString() || "",
+        referenceMax: biomarker.referenceMax?.toString() || "",
+      },
+    ]);
+    setShowSearch(false);
+    setSearchQuery("");
+    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }, []);
+
+  const updateResult = useCallback((index: number, field: keyof PendingResult, value: string) => {
+    setResults((prev) => {
+      const updated = [...prev];
+      updated[index] = { ...updated[index], [field]: value };
+      return updated;
+    });
+  }, []);
+
+  const removeResult = useCallback((index: number) => {
+    setResults((prev) => prev.filter((_, i) => i !== index));
+    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  }, []);
+
+  const filteredBiomarkers = searchQuery
+    ? searchBiomarkers(searchQuery).filter(
+        (b) => !results.some((r) => r.biomarkerName === b.name),
+      )
+    : [];
+
+  if (scanning) {
+    return (
+      <View style={[styles.centerContainer, { paddingTop: insets.top + webTopInset }]}>
+        <ActivityIndicator size="large" color={Colors.primary} />
+        <Text style={styles.scanningText}>Analyzing your lab report...</Text>
+        <Text style={styles.scanningSubtext}>This may take a few seconds</Text>
+      </View>
+    );
+  }
+
+  if (mode === "choose") {
+    return (
+      <ScrollView
+        style={styles.container}
+        contentContainerStyle={{
+          paddingTop: insets.top + webTopInset + 16,
+          paddingBottom: Platform.OS === "web" ? 34 + 84 : 100,
+        }}
+        contentInsetAdjustmentBehavior="automatic"
+      >
+        <View style={styles.header}>
+          <Text style={styles.title}>Add Results</Text>
+          <Text style={styles.subtitle}>Choose how to add your blood work</Text>
+        </View>
+
+        <Pressable
+          style={({ pressed }) => [styles.optionCard, pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] }]}
+          onPress={() => handleScanPhoto("camera")}
+        >
+          <View style={[styles.optionIcon, { backgroundColor: "#E3F2FD" }]}>
+            <Ionicons name="camera" size={28} color="#1565C0" />
+          </View>
+          <View style={styles.optionInfo}>
+            <Text style={styles.optionTitle}>Take a Photo</Text>
+            <Text style={styles.optionDesc}>Snap a picture of your lab report for instant scanning</Text>
+          </View>
+          <Feather name="chevron-right" size={20} color={Colors.textTertiary} />
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [styles.optionCard, pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] }]}
+          onPress={() => handleScanPhoto("library")}
+        >
+          <View style={[styles.optionIcon, { backgroundColor: "#F3E5F5" }]}>
+            <Ionicons name="image" size={28} color="#7B1FA2" />
+          </View>
+          <View style={styles.optionInfo}>
+            <Text style={styles.optionTitle}>Upload Image</Text>
+            <Text style={styles.optionDesc}>Select a photo of your lab report from your gallery</Text>
+          </View>
+          <Feather name="chevron-right" size={20} color={Colors.textTertiary} />
+        </Pressable>
+
+        <Pressable
+          style={({ pressed }) => [styles.optionCard, pressed && { opacity: 0.9, transform: [{ scale: 0.98 }] }]}
+          onPress={() => {
+            setMode("manual");
+            setResults([]);
+          }}
+        >
+          <View style={[styles.optionIcon, { backgroundColor: Colors.secondary }]}>
+            <Feather name="edit-3" size={24} color={Colors.primary} />
+          </View>
+          <View style={styles.optionInfo}>
+            <Text style={styles.optionTitle}>Manual Entry</Text>
+            <Text style={styles.optionDesc}>Type in your blood work values one by one</Text>
+          </View>
+          <Feather name="chevron-right" size={20} color={Colors.textTertiary} />
+        </Pressable>
+      </ScrollView>
+    );
+  }
+
+  return (
+    <ScrollView
+      style={styles.container}
+      contentContainerStyle={{
+        paddingTop: insets.top + webTopInset + 16,
+        paddingBottom: Platform.OS === "web" ? 34 + 84 : 120,
+      }}
+      contentInsetAdjustmentBehavior="automatic"
+      keyboardShouldPersistTaps="handled"
+    >
+      <View style={styles.header}>
+        <View style={styles.headerRow}>
+          <Pressable onPress={() => setMode("choose")}>
+            <Feather name="arrow-left" size={24} color={Colors.text} />
+          </Pressable>
+          <Text style={styles.title}>
+            {mode === "review" ? "Review Results" : "Manual Entry"}
+          </Text>
+          <View style={{ width: 24 }} />
+        </View>
+      </View>
+
+      <View style={styles.fieldGroup}>
+        <Text style={styles.fieldLabel}>Test Date</Text>
+        <TextInput
+          style={styles.input}
+          value={testDate}
+          onChangeText={setTestDate}
+          placeholder="YYYY-MM-DD"
+          placeholderTextColor={Colors.textTertiary}
+        />
+      </View>
+
+      <View style={styles.fieldGroup}>
+        <Text style={styles.fieldLabel}>Lab Name (optional)</Text>
+        <TextInput
+          style={styles.input}
+          value={labName}
+          onChangeText={setLabName}
+          placeholder="e.g., Quest Diagnostics"
+          placeholderTextColor={Colors.textTertiary}
+        />
+      </View>
+
+      <View style={styles.resultsHeader}>
+        <Text style={styles.sectionTitle}>Biomarkers ({results.length})</Text>
+        <Pressable
+          style={({ pressed }) => [styles.addChip, pressed && { opacity: 0.7 }]}
+          onPress={() => setShowSearch(true)}
+        >
+          <Feather name="plus" size={14} color={Colors.primary} />
+          <Text style={styles.addChipText}>Add</Text>
+        </Pressable>
+      </View>
+
+      {showSearch && (
+        <View style={styles.searchContainer}>
+          <TextInput
+            style={styles.searchInput}
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="Search biomarkers..."
+            placeholderTextColor={Colors.textTertiary}
+            autoFocus
+          />
+          {searchQuery.length > 0 && (
+            <View style={styles.searchResults}>
+              {filteredBiomarkers.slice(0, 8).map((b) => (
+                <Pressable
+                  key={b.name}
+                  style={({ pressed }) => [styles.searchResultRow, pressed && { backgroundColor: Colors.surfaceElevated }]}
+                  onPress={() => addBiomarker(b)}
+                >
+                  <Text style={styles.searchResultName}>{b.name}</Text>
+                  <Text style={styles.searchResultCat}>{b.category}</Text>
+                </Pressable>
+              ))}
+              {filteredBiomarkers.length === 0 && (
+                <Text style={styles.noResults}>No biomarkers found</Text>
+              )}
+            </View>
+          )}
+          <Pressable onPress={() => { setShowSearch(false); setSearchQuery(""); }}>
+            <Text style={styles.cancelSearch}>Cancel</Text>
+          </Pressable>
+        </View>
+      )}
+
+      {results.map((r, i) => (
+        <View key={i} style={styles.resultCard}>
+          <View style={styles.resultCardHeader}>
+            <Text style={styles.resultCardName}>{r.biomarkerName}</Text>
+            <Pressable onPress={() => removeResult(i)}>
+              <Feather name="x" size={18} color={Colors.textTertiary} />
+            </Pressable>
+          </View>
+          <Text style={styles.resultCardCategory}>{r.biomarkerCategory}</Text>
+          <View style={styles.resultCardFields}>
+            <View style={styles.valueField}>
+              <Text style={styles.miniLabel}>Value</Text>
+              <TextInput
+                style={styles.miniInput}
+                value={r.value}
+                onChangeText={(v) => updateResult(i, "value", v)}
+                keyboardType="decimal-pad"
+                placeholder="0"
+                placeholderTextColor={Colors.textTertiary}
+              />
+            </View>
+            <View style={styles.unitField}>
+              <Text style={styles.miniLabel}>Unit</Text>
+              <TextInput
+                style={styles.miniInput}
+                value={r.unit}
+                onChangeText={(v) => updateResult(i, "unit", v)}
+                placeholder="mg/dL"
+                placeholderTextColor={Colors.textTertiary}
+              />
+            </View>
+            <View style={styles.refField}>
+              <Text style={styles.miniLabel}>Min</Text>
+              <TextInput
+                style={styles.miniInput}
+                value={r.referenceMin}
+                onChangeText={(v) => updateResult(i, "referenceMin", v)}
+                keyboardType="decimal-pad"
+                placeholder="-"
+                placeholderTextColor={Colors.textTertiary}
+              />
+            </View>
+            <View style={styles.refField}>
+              <Text style={styles.miniLabel}>Max</Text>
+              <TextInput
+                style={styles.miniInput}
+                value={r.referenceMax}
+                onChangeText={(v) => updateResult(i, "referenceMax", v)}
+                keyboardType="decimal-pad"
+                placeholder="-"
+                placeholderTextColor={Colors.textTertiary}
+              />
+            </View>
+          </View>
+        </View>
+      ))}
+
+      {results.length > 0 && (
+        <Pressable
+          style={({ pressed }) => [
+            styles.saveButton,
+            pressed && { opacity: 0.9 },
+            saveMutation.isPending && { opacity: 0.6 },
+          ]}
+          onPress={() => saveMutation.mutate()}
+          disabled={saveMutation.isPending}
+        >
+          {saveMutation.isPending ? (
+            <ActivityIndicator color={Colors.textInverse} />
+          ) : (
+            <>
+              <Feather name="check" size={18} color={Colors.textInverse} />
+              <Text style={styles.saveButtonText}>Save Results</Text>
+            </>
+          )}
+        </Pressable>
+      )}
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: Colors.background },
+  centerContainer: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: Colors.background,
+    gap: 12,
+  },
+  scanningText: { fontSize: 18, fontWeight: "600" as const, color: Colors.text },
+  scanningSubtext: { fontSize: 14, color: Colors.textSecondary },
+  header: { paddingHorizontal: 20, marginBottom: 20 },
+  headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  title: { fontSize: 28, fontWeight: "700" as const, color: Colors.text },
+  subtitle: { fontSize: 14, color: Colors.textSecondary, marginTop: 2 },
+  optionCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    backgroundColor: Colors.card,
+    marginHorizontal: 20,
+    marginBottom: 12,
+    borderRadius: 16,
+    padding: 18,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+  },
+  optionIcon: {
+    width: 52,
+    height: 52,
+    borderRadius: 14,
+    alignItems: "center",
+    justifyContent: "center",
+    marginRight: 14,
+  },
+  optionInfo: { flex: 1 },
+  optionTitle: { fontSize: 16, fontWeight: "600" as const, color: Colors.text },
+  optionDesc: { fontSize: 13, color: Colors.textSecondary, marginTop: 3, lineHeight: 18 },
+  fieldGroup: { paddingHorizontal: 20, marginBottom: 16 },
+  fieldLabel: { fontSize: 13, fontWeight: "600" as const, color: Colors.textSecondary, marginBottom: 6 },
+  input: {
+    backgroundColor: Colors.card,
+    borderRadius: 12,
+    padding: 14,
+    fontSize: 15,
+    color: Colors.text,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+  },
+  resultsHeader: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    marginBottom: 12,
+    marginTop: 8,
+  },
+  sectionTitle: { fontSize: 18, fontWeight: "700" as const, color: Colors.text },
+  addChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: Colors.secondary,
+  },
+  addChipText: { fontSize: 13, fontWeight: "600" as const, color: Colors.primary },
+  searchContainer: { paddingHorizontal: 20, marginBottom: 16 },
+  searchInput: {
+    backgroundColor: Colors.card,
+    borderRadius: 12,
+    padding: 14,
+    fontSize: 15,
+    color: Colors.text,
+    borderWidth: 1,
+    borderColor: Colors.primary,
+  },
+  searchResults: {
+    backgroundColor: Colors.card,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+    marginTop: 4,
+    overflow: "hidden",
+  },
+  searchResultRow: { padding: 12, borderBottomWidth: 1, borderBottomColor: Colors.divider },
+  searchResultName: { fontSize: 14, fontWeight: "600" as const, color: Colors.text },
+  searchResultCat: { fontSize: 12, color: Colors.textTertiary, marginTop: 2 },
+  noResults: { padding: 16, fontSize: 14, color: Colors.textTertiary, textAlign: "center" },
+  cancelSearch: { fontSize: 14, color: Colors.primary, fontWeight: "600" as const, textAlign: "center", marginTop: 8 },
+  resultCard: {
+    backgroundColor: Colors.card,
+    borderRadius: 14,
+    padding: 14,
+    marginHorizontal: 20,
+    marginBottom: 10,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+  },
+  resultCardHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  resultCardName: { fontSize: 15, fontWeight: "600" as const, color: Colors.text },
+  resultCardCategory: { fontSize: 12, color: Colors.textTertiary, marginTop: 2, marginBottom: 10 },
+  resultCardFields: { flexDirection: "row", gap: 8 },
+  valueField: { flex: 2 },
+  unitField: { flex: 2 },
+  refField: { flex: 1 },
+  miniLabel: { fontSize: 10, fontWeight: "600" as const, color: Colors.textTertiary, marginBottom: 4 },
+  miniInput: {
+    backgroundColor: Colors.surfaceElevated,
+    borderRadius: 8,
+    padding: 8,
+    fontSize: 14,
+    color: Colors.text,
+    textAlign: "center",
+  },
+  saveButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: Colors.primary,
+    marginHorizontal: 20,
+    marginTop: 16,
+    paddingVertical: 16,
+    borderRadius: 14,
+    gap: 8,
+  },
+  saveButtonText: { color: Colors.textInverse, fontSize: 16, fontWeight: "600" as const },
+});
