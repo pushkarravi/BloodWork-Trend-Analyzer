@@ -251,6 +251,33 @@ export default function AddScreen() {
     if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   }, []);
 
+  const getResultStatus = useCallback((r: PendingResult): "normal" | "warning" | "critical" => {
+    const val = parseFloat(r.value);
+    if (isNaN(val)) return "normal";
+    const min = parseFloat(r.referenceMin);
+    const max = parseFloat(r.referenceMax);
+    const hasMin = !isNaN(min);
+    const hasMax = !isNaN(max);
+    if (!hasMin && !hasMax) return "normal";
+    if (hasMin && hasMax) {
+      const range = max - min;
+      const margin = range * 0.1;
+      if (val < min || val > max) return "critical";
+      if (val < min + margin || val > max - margin) return "warning";
+    } else if (hasMin && val < min) {
+      return "critical";
+    } else if (hasMax && val > max) {
+      return "critical";
+    }
+    return "normal";
+  }, []);
+
+  const statusColors = {
+    normal: { border: Colors.successLight, bg: Colors.successBg, accent: Colors.success },
+    warning: { border: Colors.warningLight, bg: Colors.warningBg, accent: Colors.warning },
+    critical: { border: Colors.criticalLight, bg: Colors.criticalBg, accent: Colors.critical },
+  };
+
   const filteredBiomarkers = searchQuery
     ? searchBiomarkers(searchQuery).filter(
         (b) => !results.some((r) => r.biomarkerName === b.name),
@@ -432,62 +459,97 @@ export default function AddScreen() {
         </View>
       )}
 
-      {results.map((r, i) => (
-        <View key={i} style={styles.resultCard}>
-          <View style={styles.resultCardHeader}>
-            <Text style={styles.resultCardName}>{r.biomarkerName}</Text>
-            <Pressable onPress={() => removeResult(i)}>
-              <Feather name="x" size={18} color={Colors.textTertiary} />
-            </Pressable>
+      {results.map((r, i) => {
+        const status = getResultStatus(r);
+        const colors = statusColors[status];
+        return (
+          <View key={i} style={[styles.resultCard, { borderColor: colors.border, backgroundColor: colors.bg }]}>
+            <View style={[styles.resultCardStatusBar, { backgroundColor: colors.accent }]} />
+            <View style={styles.resultCardContent}>
+              <View style={styles.resultCardHeader}>
+                <Pressable
+                  style={{ flex: 1 }}
+                  onPress={() => router.push(`/biomarker/${encodeURIComponent(r.biomarkerName)}`)}
+                >
+                  <View style={styles.resultCardNameRow}>
+                    <Text style={styles.resultCardName}>{r.biomarkerName}</Text>
+                    <Feather name="info" size={14} color={colors.accent} style={{ marginLeft: 6 }} />
+                  </View>
+                </Pressable>
+                <Pressable onPress={() => removeResult(i)}>
+                  <Feather name="x" size={18} color={Colors.textTertiary} />
+                </Pressable>
+              </View>
+              <View style={styles.resultCardMeta}>
+                <Text style={styles.resultCardCategory}>{r.biomarkerCategory}</Text>
+                {status === "critical" && (
+                  <View style={[styles.statusChip, { backgroundColor: Colors.criticalLight }]}>
+                    <Feather name="alert-triangle" size={10} color={Colors.critical} />
+                    <Text style={[styles.statusChipText, { color: Colors.critical }]}>Out of range</Text>
+                  </View>
+                )}
+                {status === "warning" && (
+                  <View style={[styles.statusChip, { backgroundColor: Colors.warningLight }]}>
+                    <Feather name="alert-circle" size={10} color={Colors.warning} />
+                    <Text style={[styles.statusChipText, { color: Colors.warning }]}>Borderline</Text>
+                  </View>
+                )}
+                {status === "normal" && r.value.trim() !== "" && (
+                  <View style={[styles.statusChip, { backgroundColor: Colors.successLight }]}>
+                    <Feather name="check-circle" size={10} color={Colors.success} />
+                    <Text style={[styles.statusChipText, { color: Colors.success }]}>Normal</Text>
+                  </View>
+                )}
+              </View>
+              <View style={styles.resultCardFields}>
+                <View style={styles.valueField}>
+                  <Text style={styles.miniLabel}>Value</Text>
+                  <TextInput
+                    style={[styles.miniInput, status === "critical" && { color: Colors.critical, fontWeight: "700" as const }]}
+                    value={r.value}
+                    onChangeText={(v) => updateResult(i, "value", v)}
+                    keyboardType="decimal-pad"
+                    placeholder="0"
+                    placeholderTextColor={Colors.textTertiary}
+                  />
+                </View>
+                <View style={styles.unitField}>
+                  <Text style={styles.miniLabel}>Unit</Text>
+                  <TextInput
+                    style={styles.miniInput}
+                    value={r.unit}
+                    onChangeText={(v) => updateResult(i, "unit", v)}
+                    placeholder="mg/dL"
+                    placeholderTextColor={Colors.textTertiary}
+                  />
+                </View>
+                <View style={styles.refField}>
+                  <Text style={styles.miniLabel}>Min</Text>
+                  <TextInput
+                    style={styles.miniInput}
+                    value={r.referenceMin}
+                    onChangeText={(v) => updateResult(i, "referenceMin", v)}
+                    keyboardType="decimal-pad"
+                    placeholder="-"
+                    placeholderTextColor={Colors.textTertiary}
+                  />
+                </View>
+                <View style={styles.refField}>
+                  <Text style={styles.miniLabel}>Max</Text>
+                  <TextInput
+                    style={styles.miniInput}
+                    value={r.referenceMax}
+                    onChangeText={(v) => updateResult(i, "referenceMax", v)}
+                    keyboardType="decimal-pad"
+                    placeholder="-"
+                    placeholderTextColor={Colors.textTertiary}
+                  />
+                </View>
+              </View>
+            </View>
           </View>
-          <Text style={styles.resultCardCategory}>{r.biomarkerCategory}</Text>
-          <View style={styles.resultCardFields}>
-            <View style={styles.valueField}>
-              <Text style={styles.miniLabel}>Value</Text>
-              <TextInput
-                style={styles.miniInput}
-                value={r.value}
-                onChangeText={(v) => updateResult(i, "value", v)}
-                keyboardType="decimal-pad"
-                placeholder="0"
-                placeholderTextColor={Colors.textTertiary}
-              />
-            </View>
-            <View style={styles.unitField}>
-              <Text style={styles.miniLabel}>Unit</Text>
-              <TextInput
-                style={styles.miniInput}
-                value={r.unit}
-                onChangeText={(v) => updateResult(i, "unit", v)}
-                placeholder="mg/dL"
-                placeholderTextColor={Colors.textTertiary}
-              />
-            </View>
-            <View style={styles.refField}>
-              <Text style={styles.miniLabel}>Min</Text>
-              <TextInput
-                style={styles.miniInput}
-                value={r.referenceMin}
-                onChangeText={(v) => updateResult(i, "referenceMin", v)}
-                keyboardType="decimal-pad"
-                placeholder="-"
-                placeholderTextColor={Colors.textTertiary}
-              />
-            </View>
-            <View style={styles.refField}>
-              <Text style={styles.miniLabel}>Max</Text>
-              <TextInput
-                style={styles.miniInput}
-                value={r.referenceMax}
-                onChangeText={(v) => updateResult(i, "referenceMax", v)}
-                keyboardType="decimal-pad"
-                placeholder="-"
-                placeholderTextColor={Colors.textTertiary}
-              />
-            </View>
-          </View>
-        </View>
-      ))}
+        );
+      })}
 
       {results.length > 0 && (
         <Pressable
@@ -604,17 +666,34 @@ const styles = StyleSheet.create({
   noResults: { padding: 16, fontSize: 14, color: Colors.textTertiary, textAlign: "center" },
   cancelSearch: { fontSize: 14, color: Colors.primary, fontWeight: "600" as const, textAlign: "center", marginTop: 8 },
   resultCard: {
-    backgroundColor: Colors.card,
     borderRadius: 14,
-    padding: 14,
     marginHorizontal: 20,
     marginBottom: 10,
-    borderWidth: 1,
-    borderColor: Colors.cardBorder,
+    borderWidth: 1.5,
+    flexDirection: "row",
+    overflow: "hidden",
+  },
+  resultCardStatusBar: {
+    width: 4,
+  },
+  resultCardContent: {
+    flex: 1,
+    padding: 14,
   },
   resultCardHeader: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+  resultCardNameRow: { flexDirection: "row", alignItems: "center" },
   resultCardName: { fontSize: 15, fontWeight: "600" as const, color: Colors.text },
-  resultCardCategory: { fontSize: 12, color: Colors.textTertiary, marginTop: 2, marginBottom: 10 },
+  resultCardMeta: { flexDirection: "row", alignItems: "center", marginTop: 2, marginBottom: 10, gap: 8 },
+  resultCardCategory: { fontSize: 12, color: Colors.textTertiary },
+  statusChip: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  statusChipText: { fontSize: 10, fontWeight: "700" as const },
   resultCardFields: { flexDirection: "row", gap: 8 },
   valueField: { flex: 2 },
   unitField: { flex: 2 },
