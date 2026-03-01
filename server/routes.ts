@@ -102,11 +102,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "Image data is required" });
       }
 
-      const prompt = `You are a medical lab report parser. Analyze this lab report image and extract all biomarker results.
+      const prompt = `You are an expert medical lab report parser. Carefully analyze this lab report and extract EVERY DISTINCT biomarker test result.
 
-For each biomarker found, return a JSON array with objects containing:
-- "biomarkerName": the standard name of the biomarker (e.g., "Total Cholesterol", "Glucose", "Hemoglobin A1c")
-- "biomarkerCategory": one of these categories: "Lipid Panel", "Metabolic Panel", "Complete Blood Count", "Liver Panel", "Kidney Panel", "Thyroid Panel", "Hormone Panel", "Vitamin & Mineral", "Inflammation", "Cardiac", "Iron Studies", "Diabetes", "Other"
+CRITICAL RULES:
+1. Each row/line in the lab report is typically a DIFFERENT biomarker test. Read each test name carefully - they are NOT all the same test.
+2. Common biomarkers include (but are not limited to): Glucose, BUN, Creatinine, Sodium, Potassium, Chloride, CO2, Calcium, Total Protein, Albumin, Bilirubin, Alkaline Phosphatase, AST, ALT, GGT, Total Cholesterol, HDL, LDL, Triglycerides, Hemoglobin, Hematocrit, WBC, RBC, Platelets, TSH, Free T4, Free T3, Vitamin D, Vitamin B12, Iron, Ferritin, CRP, ESR, Hemoglobin A1c, Fasting Glucose, Uric Acid, Magnesium, Phosphorus, etc.
+3. Each biomarker MUST have a UNIQUE name. Never return multiple results with the same biomarkerName.
+4. Read the actual test name printed on the report for each row. Do NOT guess or repeat names.
+
+For each biomarker found, provide:
+- "biomarkerName": the standard/full name of the biomarker exactly as labeled (e.g., "Total Cholesterol", "Glucose, Fasting", "Hemoglobin A1c")
+- "biomarkerCategory": one of: "Lipid Panel", "Metabolic Panel", "Complete Blood Count", "Liver Panel", "Kidney Panel", "Thyroid Panel", "Hormone Panel", "Vitamin & Mineral", "Inflammation", "Cardiac", "Iron Studies", "Diabetes", "Other"
 - "value": the numeric value as a number
 - "unit": the unit of measurement (e.g., "mg/dL", "mmol/L", "%")
 - "referenceMin": the lower bound of the reference range (number or null)
@@ -116,11 +122,11 @@ Also extract:
 - "labName": the name of the laboratory if visible
 - "testDate": the date of the test in ISO format if visible
 
-Return ONLY valid JSON in this format:
+Return ONLY valid JSON in this exact format:
 {
   "labName": "string or null",
   "testDate": "ISO date string or null",
-  "results": [array of biomarker objects]
+  "results": [array of biomarker objects with UNIQUE names]
 }`;
 
       const response = await ai.models.generateContent({
@@ -150,6 +156,17 @@ Return ONLY valid JSON in this format:
       }
 
       const parsed = JSON.parse(jsonMatch[0]);
+
+      if (parsed.results && Array.isArray(parsed.results)) {
+        const seen = new Set<string>();
+        parsed.results = parsed.results.filter((r: any) => {
+          const name = r.biomarkerName;
+          if (seen.has(name)) return false;
+          seen.add(name);
+          return true;
+        });
+      }
+
       res.json(parsed);
     } catch (error) {
       console.error("Error parsing lab report:", error);
