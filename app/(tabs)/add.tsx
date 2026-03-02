@@ -37,6 +37,7 @@ export default function AddScreen() {
 
   const [mode, setMode] = useState<"choose" | "scan" | "manual" | "review">("choose");
   const [scanning, setScanning] = useState(false);
+  const [scanProgress, setScanProgress] = useState({ current: 0, total: 0 });
   const [testDate, setTestDate] = useState(new Date().toISOString().split("T")[0]);
   const [labName, setLabName] = useState("");
   const [results, setResults] = useState<PendingResult[]>([]);
@@ -166,51 +167,74 @@ export default function AddScreen() {
       const result = await DocumentPicker.getDocumentAsync({
         type: "application/pdf",
         copyToCacheDirectory: true,
+        multiple: true,
       });
 
       if (result.canceled || !result.assets || result.assets.length === 0) return;
 
-      const asset = result.assets[0];
-
+      const assets = result.assets;
       setScanning(true);
       setMode("scan");
+      setScanProgress({ current: 1, total: assets.length });
 
-      const response = await fetch(asset.uri);
-      const blob = await response.blob();
-      const fileBase64 = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onloadend = () => {
-          const dataUrl = reader.result as string;
-          resolve(dataUrl.split(",")[1]);
-        };
-        reader.onerror = reject;
-        reader.readAsDataURL(blob);
-      });
+      let mergedResults: PendingResult[] = [];
+      let mergedTestDate = "";
+      let mergedLabName = "";
 
-      const res = await apiRequest("POST", "/api/parse-lab-report", {
-        imageBase64: fileBase64,
-        mimeType: "application/pdf",
-      });
-      const parsed = await res.json();
+      for (let i = 0; i < assets.length; i++) {
+        setScanProgress({ current: i + 1, total: assets.length });
 
-      if (parsed.testDate) setTestDate(parsed.testDate.split("T")[0]);
-      if (parsed.labName) setLabName(parsed.labName);
+        const asset = assets[i];
+        const response = await fetch(asset.uri);
+        const blob = await response.blob();
+        const fileBase64 = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onloadend = () => {
+            const dataUrl = reader.result as string;
+            resolve(dataUrl.split(",")[1]);
+          };
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        });
 
-      if (parsed.results && parsed.results.length > 0) {
-        setResults(
-          parsed.results.map((r: any) => ({
+        const res = await apiRequest("POST", "/api/parse-lab-report", {
+          imageBase64: fileBase64,
+          mimeType: "application/pdf",
+        });
+        const parsed = await res.json();
+
+        if (!mergedTestDate && parsed.testDate) mergedTestDate = parsed.testDate.split("T")[0];
+        if (!mergedLabName && parsed.labName) mergedLabName = parsed.labName;
+
+        if (parsed.results && parsed.results.length > 0) {
+          const mapped = parsed.results.map((r: any) => ({
             biomarkerName: r.biomarkerName || "",
             biomarkerCategory: r.biomarkerCategory || "Other",
             value: r.value?.toString() || "",
             unit: r.unit || "",
             referenceMin: r.referenceMin?.toString() || "",
             referenceMax: r.referenceMax?.toString() || "",
-          })),
-        );
+          }));
+          mergedResults = [...mergedResults, ...mapped];
+        }
+      }
+
+      const seen = new Set<string>();
+      mergedResults = mergedResults.filter((r) => {
+        if (seen.has(r.biomarkerName)) return false;
+        seen.add(r.biomarkerName);
+        return true;
+      });
+
+      if (mergedTestDate) setTestDate(mergedTestDate);
+      if (mergedLabName) setLabName(mergedLabName);
+
+      if (mergedResults.length > 0) {
+        setResults(mergedResults);
         setMode("review");
         if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } else {
-        Alert.alert("No results found", "Could not extract biomarker data from this PDF. Try a different file.");
+        Alert.alert("No results found", "Could not extract biomarker data from the selected PDFs. Try different files.");
         setMode("choose");
       }
     } catch (err: any) {
@@ -218,6 +242,7 @@ export default function AddScreen() {
       setMode("choose");
     } finally {
       setScanning(false);
+      setScanProgress({ current: 0, total: 0 });
     }
   }, []);
 
@@ -288,8 +313,22 @@ export default function AddScreen() {
     return (
       <View style={[styles.centerContainer, { paddingTop: insets.top + webTopInset }]}>
         <ActivityIndicator size="large" color={Colors.primary} />
-        <Text style={styles.scanningText}>Analyzing your lab report...</Text>
+        <Text style={styles.scanningText}>
+          {scanProgress.total > 1
+            ? `Analyzing ${scanProgress.current} of ${scanProgress.total}...`
+            : "Analyzing your lab report..."}
+        </Text>
         <Text style={styles.scanningSubtext}>AI is extracting biomarker data. This may take a few seconds.</Text>
+        {scanProgress.total > 1 && (
+          <View style={styles.progressBarContainer}>
+            <View
+              style={[
+                styles.progressBarFill,
+                { width: `${(scanProgress.current / scanProgress.total) * 100}%` as any },
+              ]}
+            />
+          </View>
+        )}
       </View>
     );
   }
@@ -345,8 +384,8 @@ export default function AddScreen() {
             <Ionicons name="document-text" size={28} color="#E65100" />
           </View>
           <View style={styles.optionInfo}>
-            <Text style={styles.optionTitle}>Upload PDF</Text>
-            <Text style={styles.optionDesc}>Select a PDF lab report file for AI-powered extraction</Text>
+            <Text style={styles.optionTitle}>Upload PDFs</Text>
+            <Text style={styles.optionDesc}>Select one or more PDF lab reports for AI-powered extraction</Text>
           </View>
           <Feather name="chevron-right" size={20} color={Colors.textTertiary} />
         </Pressable>
@@ -584,8 +623,21 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.background,
     gap: 12,
   },
-  scanningText: { fontSize: 18, fontWeight: "600" as const, color: Colors.text },
-  scanningSubtext: { fontSize: 14, color: Colors.textSecondary },
+  scanningText: { fontSize: 18, fontWeight: "600" as const, color: Colors.text, textAlign: "center" as const },
+  scanningSubtext: { fontSize: 14, color: Colors.textSecondary, textAlign: "center" as const, paddingHorizontal: 40 },
+  progressBarContainer: {
+    width: 200,
+    height: 6,
+    backgroundColor: Colors.surfaceElevated,
+    borderRadius: 3,
+    marginTop: 8,
+    overflow: "hidden" as const,
+  },
+  progressBarFill: {
+    height: 6,
+    backgroundColor: Colors.primary,
+    borderRadius: 3,
+  },
   header: { paddingHorizontal: 20, marginBottom: 20 },
   headerRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   title: { fontSize: 28, fontWeight: "700" as const, color: Colors.text },

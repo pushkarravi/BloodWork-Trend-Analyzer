@@ -7,6 +7,7 @@ import {
   Pressable,
   ActivityIndicator,
   Platform,
+  TextInput,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -14,6 +15,12 @@ import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { apiRequest } from "@/lib/query-client";
+
+interface CustomNote {
+  id: string;
+  text: string;
+  completed: boolean;
+}
 
 const CATEGORY_ICONS: Record<string, { name: string; color: string; bg: string }> = {
   nutrition: { name: "nutrition", color: "#2E7D32", bg: "#E8F5E9" },
@@ -23,12 +30,17 @@ const CATEGORY_ICONS: Record<string, { name: string; color: string; bg: string }
   medical: { name: "medical-bag", color: "#C62828", bg: "#FFEBEE" },
 };
 
+const CUSTOM_NOTE_COLOR = "#5C6BC0";
+const CUSTOM_NOTE_BG = "#E8EAF6";
+
 export default function PlanScreen() {
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
 
   const [plan, setPlan] = useState<any[]>([]);
   const [completedItems, setCompletedItems] = useState<Set<number>>(new Set());
+  const [customNotes, setCustomNotes] = useState<CustomNote[]>([]);
+  const [noteInput, setNoteInput] = useState("");
 
   const { data: results } = useQuery<any[]>({
     queryKey: ["/api/results"],
@@ -63,7 +75,30 @@ export default function PlanScreen() {
     if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   };
 
-  const progress = plan.length > 0 ? (completedItems.size / plan.length) * 100 : 0;
+  const addCustomNote = () => {
+    const trimmed = noteInput.trim();
+    if (!trimmed) return;
+    const id = Date.now().toString() + Math.random().toString(36).substr(2, 9);
+    setCustomNotes((prev) => [...prev, { id, text: trimmed, completed: false }]);
+    setNoteInput("");
+    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  };
+
+  const toggleCustomNote = (id: string) => {
+    setCustomNotes((prev) =>
+      prev.map((n) => (n.id === id ? { ...n, completed: !n.completed } : n))
+    );
+    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  };
+
+  const deleteCustomNote = (id: string) => {
+    setCustomNotes((prev) => prev.filter((n) => n.id !== id));
+    if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  };
+
+  const totalItems = plan.length + customNotes.length;
+  const totalCompleted = completedItems.size + customNotes.filter((n) => n.completed).length;
+  const progress = totalItems > 0 ? (totalCompleted / totalItems) * 100 : 0;
 
   return (
     <ScrollView
@@ -127,7 +162,7 @@ export default function PlanScreen() {
               <View style={[styles.progressFill, { width: `${progress}%` }]} />
             </View>
             <Text style={styles.progressSubtext}>
-              {completedItems.size} of {plan.length} completed
+              {totalCompleted} of {totalItems} completed
             </Text>
           </View>
 
@@ -202,6 +237,85 @@ export default function PlanScreen() {
           </Pressable>
         </>
       )}
+
+      <View style={styles.notesSeparator}>
+        <View style={styles.separatorLine} />
+        <View style={styles.separatorLabelWrap}>
+          <Feather name="edit-3" size={14} color={CUSTOM_NOTE_COLOR} />
+          <Text style={styles.separatorLabel}>Your Notes</Text>
+        </View>
+        <View style={styles.separatorLine} />
+      </View>
+
+      <View style={styles.noteInputCard}>
+        <TextInput
+          style={styles.noteInput}
+          placeholder="Add a recommendation or note..."
+          placeholderTextColor={Colors.textTertiary}
+          value={noteInput}
+          onChangeText={setNoteInput}
+          onSubmitEditing={addCustomNote}
+          returnKeyType="done"
+          multiline={false}
+        />
+        <Pressable
+          style={({ pressed }) => [
+            styles.addNoteButton,
+            pressed && { opacity: 0.8 },
+            !noteInput.trim() && { opacity: 0.4 },
+          ]}
+          onPress={addCustomNote}
+          disabled={!noteInput.trim()}
+        >
+          <Feather name="plus" size={20} color={Colors.textInverse} />
+        </Pressable>
+      </View>
+
+      {customNotes.map((note) => (
+        <Pressable
+          key={note.id}
+          style={({ pressed }) => [
+            styles.planItem,
+            styles.customNoteItem,
+            note.completed && styles.planItemComplete,
+            pressed && { opacity: 0.8 },
+          ]}
+          onPress={() => toggleCustomNote(note.id)}
+        >
+          <Pressable
+            style={[styles.checkbox, note.completed && styles.customCheckboxChecked]}
+            onPress={() => toggleCustomNote(note.id)}
+          >
+            {note.completed && <Feather name="check" size={14} color={Colors.textInverse} />}
+          </Pressable>
+
+          <View style={styles.planItemContent}>
+            <View style={styles.planItemHeader}>
+              <Text style={[styles.planItemTitle, note.completed && styles.planItemTitleComplete]}>
+                {note.text}
+              </Text>
+              <View style={styles.customNoteActions}>
+                <View style={[styles.priorityBadge, { backgroundColor: CUSTOM_NOTE_BG }]}>
+                  <Text style={[styles.priorityText, { color: CUSTOM_NOTE_COLOR }]}>custom</Text>
+                </View>
+                <Pressable
+                  style={({ pressed }) => [styles.deleteButton, pressed && { opacity: 0.6 }]}
+                  onPress={() => deleteCustomNote(note.id)}
+                  hitSlop={8}
+                >
+                  <Feather name="x" size={16} color={Colors.textTertiary} />
+                </Pressable>
+              </View>
+            </View>
+          </View>
+        </Pressable>
+      ))}
+
+      {customNotes.length === 0 && (
+        <Text style={styles.noNotesText}>
+          Add your doctor's recommendations or personal health notes
+        </Text>
+      )}
     </ScrollView>
   );
 }
@@ -265,4 +379,36 @@ const styles = StyleSheet.create({
     borderRadius: 14, backgroundColor: Colors.secondary,
   },
   regenerateText: { fontSize: 14, fontWeight: "600" as const, color: Colors.primary },
+  notesSeparator: {
+    flexDirection: "row", alignItems: "center", marginHorizontal: 20,
+    marginTop: 28, marginBottom: 16,
+  },
+  separatorLine: { flex: 1, height: 1, backgroundColor: Colors.border },
+  separatorLabelWrap: {
+    flexDirection: "row", alignItems: "center", gap: 6,
+    paddingHorizontal: 12,
+  },
+  separatorLabel: { fontSize: 13, fontWeight: "600" as const, color: CUSTOM_NOTE_COLOR, textTransform: "uppercase" as const, letterSpacing: 0.5 },
+  noteInputCard: {
+    flexDirection: "row", alignItems: "center", backgroundColor: Colors.card,
+    borderRadius: 14, marginHorizontal: 20, marginBottom: 14,
+    borderWidth: 1, borderColor: Colors.cardBorder, paddingLeft: 14, paddingRight: 6, paddingVertical: 6,
+  },
+  noteInput: {
+    flex: 1, fontSize: 14, color: Colors.text, paddingVertical: 8,
+  },
+  addNoteButton: {
+    width: 36, height: 36, borderRadius: 10,
+    backgroundColor: CUSTOM_NOTE_COLOR, alignItems: "center", justifyContent: "center",
+  },
+  customNoteItem: {
+    borderLeftWidth: 3, borderLeftColor: CUSTOM_NOTE_COLOR,
+  },
+  customCheckboxChecked: { backgroundColor: CUSTOM_NOTE_COLOR, borderColor: CUSTOM_NOTE_COLOR },
+  customNoteActions: { flexDirection: "row", alignItems: "center", gap: 8 },
+  deleteButton: { padding: 2 },
+  noNotesText: {
+    fontSize: 13, color: Colors.textTertiary, textAlign: "center",
+    marginHorizontal: 40, marginTop: 4, marginBottom: 16,
+  },
 });
