@@ -1,4 +1,4 @@
-import React, { useCallback } from "react";
+import React, { useState, useCallback } from "react";
 import {
   StyleSheet,
   Text,
@@ -8,13 +8,60 @@ import {
   ActivityIndicator,
   RefreshControl,
   Platform,
+  LayoutAnimation,
+  UIManager,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
-import { StatusBadge, getStatusColor } from "@/components/StatusBadge";
+import { getStatusColor } from "@/components/StatusBadge";
+
+if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
+
+function CollapsibleSection({
+  title,
+  count,
+  defaultExpanded = false,
+  children,
+}: {
+  title: string;
+  count: number;
+  defaultExpanded?: boolean;
+  children: React.ReactNode;
+}) {
+  const [expanded, setExpanded] = useState(defaultExpanded);
+
+  const toggle = useCallback(() => {
+    LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    setExpanded((prev) => !prev);
+  }, []);
+
+  return (
+    <View style={styles.collapsibleCard}>
+      <Pressable
+        style={({ pressed }) => [styles.collapsibleHeader, pressed && { opacity: 0.7 }]}
+        onPress={toggle}
+      >
+        <View style={styles.collapsibleTitleRow}>
+          <Text style={styles.sectionTitle}>{title}</Text>
+          <View style={styles.countBadge}>
+            <Text style={styles.countBadgeText}>{count}</Text>
+          </View>
+        </View>
+        <Feather
+          name={expanded ? "chevron-up" : "chevron-down"}
+          size={20}
+          color={Colors.textTertiary}
+        />
+      </Pressable>
+      {expanded && <View style={styles.collapsibleContent}>{children}</View>}
+    </View>
+  );
+}
 
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
@@ -57,6 +104,16 @@ export default function DashboardScreen() {
   const outOfRange = latestResults.filter(
     (r) => r.status !== "normal",
   );
+
+  const groupedByCategory = React.useMemo(() => {
+    const groups = new Map<string, any[]>();
+    for (const r of latestResults) {
+      const cat = r.biomarkerCategory || "Other";
+      if (!groups.has(cat)) groups.set(cat, []);
+      groups.get(cat)!.push(r);
+    }
+    return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [latestResults]);
 
   if (isLoading) {
     return (
@@ -107,10 +164,10 @@ export default function DashboardScreen() {
           </Text>
         </View>
         <Pressable
-          style={({ pressed }) => [styles.scanButton, pressed && { opacity: 0.8 }]}
+          style={({ pressed }) => [styles.addIconButton, pressed && { opacity: 0.8 }]}
           onPress={() => router.push("/(tabs)/add")}
         >
-          <Ionicons name="scan" size={20} color={Colors.textInverse} />
+          <Feather name="plus" size={22} color={Colors.textInverse} />
         </Pressable>
       </View>
 
@@ -155,8 +212,11 @@ export default function DashboardScreen() {
           </View>
 
           {outOfRange.length > 0 && (
-            <View style={styles.section}>
-              <Text style={styles.sectionTitle}>Needs Attention</Text>
+            <CollapsibleSection
+              title="Needs Attention"
+              count={outOfRange.length}
+              defaultExpanded={true}
+            >
               {outOfRange.slice(0, 5).map((r: any) => (
                 <Pressable
                   key={r.id}
@@ -188,12 +248,15 @@ export default function DashboardScreen() {
                   <Feather name="chevron-right" size={16} color={Colors.textTertiary} />
                 </Pressable>
               ))}
-            </View>
+            </CollapsibleSection>
           )}
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>Recent Tests</Text>
-            {sessions?.slice(0, 3).map((s: any) => (
+          <CollapsibleSection
+            title="Recent Tests"
+            count={sessions?.length || 0}
+            defaultExpanded={false}
+          >
+            {sessions?.slice(0, 5).map((s: any) => (
               <Pressable
                 key={s.id}
                 style={({ pressed }) => [styles.sessionRow, pressed && { opacity: 0.7 }]}
@@ -217,36 +280,46 @@ export default function DashboardScreen() {
                 <Feather name="chevron-right" size={16} color={Colors.textTertiary} />
               </Pressable>
             ))}
-          </View>
+          </CollapsibleSection>
 
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>All Biomarkers</Text>
-            {latestResults.slice(0, 10).map((r: any) => (
-              <Pressable
-                key={r.id}
-                style={({ pressed }) => [styles.resultRow, pressed && { opacity: 0.7 }]}
-                onPress={() =>
-                  router.push({
-                    pathname: "/biomarker/[name]",
-                    params: { name: r.biomarkerName },
-                  })
-                }
-              >
-                <View style={[styles.statusDot, { backgroundColor: getStatusColor(r.status) }]} />
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{r.biomarkerName}</Text>
-                  <Text style={styles.resultCategory}>{r.biomarkerCategory}</Text>
+          <CollapsibleSection
+            title="All Biomarkers"
+            count={latestResults.length}
+            defaultExpanded={false}
+          >
+            {groupedByCategory.map(([category, items]) => (
+              <View key={category} style={styles.categoryGroup}>
+                <View style={styles.categoryHeader}>
+                  <Text style={styles.categoryTitle}>{category}</Text>
+                  <Text style={styles.categoryCount}>{items.length}</Text>
                 </View>
-                <View style={styles.resultValueContainer}>
-                  <Text style={styles.resultValue}>
-                    {r.value % 1 === 0 ? r.value : r.value.toFixed(1)}
-                  </Text>
-                  <Text style={styles.resultUnit}>{r.unit}</Text>
-                </View>
-                <Feather name="chevron-right" size={16} color={Colors.textTertiary} />
-              </Pressable>
+                {items.map((r: any) => (
+                  <Pressable
+                    key={r.id}
+                    style={({ pressed }) => [styles.resultRow, pressed && { opacity: 0.7 }]}
+                    onPress={() =>
+                      router.push({
+                        pathname: "/biomarker/[name]",
+                        params: { name: r.biomarkerName },
+                      })
+                    }
+                  >
+                    <View style={[styles.statusDot, { backgroundColor: getStatusColor(r.status) }]} />
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{r.biomarkerName}</Text>
+                    </View>
+                    <View style={styles.resultValueContainer}>
+                      <Text style={styles.resultValue}>
+                        {r.value % 1 === 0 ? r.value : r.value.toFixed(1)}
+                      </Text>
+                      <Text style={styles.resultUnit}>{r.unit}</Text>
+                    </View>
+                    <Feather name="chevron-right" size={16} color={Colors.textTertiary} />
+                  </Pressable>
+                ))}
+              </View>
             ))}
-          </View>
+          </CollapsibleSection>
         </>
       )}
     </ScrollView>
@@ -281,7 +354,7 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     marginTop: 2,
   },
-  scanButton: {
+  addIconButton: {
     width: 44,
     height: 44,
     borderRadius: 22,
@@ -334,7 +407,7 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     paddingHorizontal: 20,
     gap: 10,
-    marginBottom: 24,
+    marginBottom: 16,
   },
   summaryCard: {
     flex: 1,
@@ -351,25 +424,77 @@ const styles = StyleSheet.create({
     fontWeight: "600" as const,
     marginTop: 4,
   },
-  section: {
-    paddingHorizontal: 20,
-    marginBottom: 24,
+  collapsibleCard: {
+    marginHorizontal: 20,
+    marginBottom: 12,
+    backgroundColor: Colors.card,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+    overflow: "hidden",
+  },
+  collapsibleHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    padding: 16,
+  },
+  collapsibleTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  countBadge: {
+    backgroundColor: Colors.surfaceElevated,
+    borderRadius: 10,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    minWidth: 24,
+    alignItems: "center",
+  },
+  countBadgeText: {
+    fontSize: 12,
+    fontWeight: "700" as const,
+    color: Colors.textSecondary,
+  },
+  collapsibleContent: {
+    paddingHorizontal: 12,
+    paddingBottom: 12,
   },
   sectionTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: "700" as const,
     color: Colors.text,
-    marginBottom: 12,
+  },
+  categoryGroup: {
+    marginBottom: 8,
+  },
+  categoryHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 4,
+    paddingVertical: 8,
+  },
+  categoryTitle: {
+    fontSize: 13,
+    fontWeight: "600" as const,
+    color: Colors.textSecondary,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.5,
+  },
+  categoryCount: {
+    fontSize: 12,
+    color: Colors.textTertiary,
+    fontWeight: "600" as const,
   },
   resultRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: Colors.card,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: Colors.cardBorder,
+    backgroundColor: Colors.surfaceElevated,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 6,
   },
   statusDot: {
     width: 10,
@@ -381,17 +506,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   resultName: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "600" as const,
     color: Colors.text,
   },
-  resultCategory: {
-    fontSize: 12,
-    color: Colors.textTertiary,
-    marginTop: 2,
-  },
   resultRange: {
-    fontSize: 12,
+    fontSize: 11,
     color: Colors.textTertiary,
     marginTop: 2,
   },
@@ -400,28 +520,26 @@ const styles = StyleSheet.create({
     marginRight: 8,
   },
   resultValue: {
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: "700" as const,
     color: Colors.text,
   },
   resultUnit: {
-    fontSize: 11,
+    fontSize: 10,
     color: Colors.textTertiary,
   },
   sessionRow: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: Colors.card,
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 8,
-    borderWidth: 1,
-    borderColor: Colors.cardBorder,
+    backgroundColor: Colors.surfaceElevated,
+    borderRadius: 12,
+    padding: 12,
+    marginBottom: 6,
   },
   sessionIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     backgroundColor: Colors.secondary,
     alignItems: "center",
     justifyContent: "center",
@@ -431,12 +549,12 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   sessionDate: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: "600" as const,
     color: Colors.text,
   },
   sessionLab: {
-    fontSize: 12,
+    fontSize: 11,
     color: Colors.textTertiary,
     marginTop: 2,
   },
