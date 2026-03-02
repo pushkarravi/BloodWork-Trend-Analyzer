@@ -10,6 +10,18 @@ import {
   boolean,
   jsonb,
 } from "drizzle-orm/pg-core";
+
+export const canonicalBiomarkers = pgTable("canonical_biomarkers", {
+  id: serial("id").primaryKey(),
+  canonicalName: text("canonical_name").notNull().unique(),
+  standardUnit: text("standard_unit").notNull(),
+  clinicalCategory: text("clinical_category").notNull(),
+  aliases: text("aliases")
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 
@@ -41,6 +53,13 @@ export const bloodTestResults = pgTable("blood_test_results", {
   referenceMin: real("reference_min"),
   referenceMax: real("reference_max"),
   status: text("status").notNull().default("normal"),
+  rawValue: real("raw_value"),
+  rawUnit: text("raw_unit"),
+  normalizedValue: real("normalized_value"),
+  normalizedUnit: text("normalized_unit"),
+  canonicalBiomarkerId: integer("canonical_biomarker_id").references(
+    () => canonicalBiomarkers.id,
+  ),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
@@ -63,6 +82,13 @@ export const insertBloodTestResultSchema = createInsertSchema(
   createdAt: true,
 });
 
+export const insertCanonicalBiomarkerSchema = createInsertSchema(
+  canonicalBiomarkers,
+).omit({
+  id: true,
+  createdAt: true,
+});
+
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
 export type BloodTestSession = typeof bloodTestSessions.$inferSelect;
@@ -71,3 +97,5 @@ export type InsertBloodTestSession = z.infer<
 >;
 export type BloodTestResult = typeof bloodTestResults.$inferSelect;
 export type InsertBloodTestResult = z.infer<typeof insertBloodTestResultSchema>;
+export type CanonicalBiomarker = typeof canonicalBiomarkers.$inferSelect;
+export type InsertCanonicalBiomarker = z.infer<typeof insertCanonicalBiomarkerSchema>;

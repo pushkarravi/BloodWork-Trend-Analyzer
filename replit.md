@@ -49,9 +49,12 @@ server/
   routes.ts           - API routes (sessions, results, AI endpoints)
   storage.ts          - Database storage layer
   db.ts               - Database connection
+  unit-conversion.ts  - Unit conversion utility (mg/dL↔mmol/L, ng/mL↔µg/L, etc.)
+  biomarker-matcher.ts - Canonical biomarker name matching via aliases
+  seed-biomarkers.ts  - Seed script for canonical_biomarkers table
 
 shared/
-  schema.ts           - Drizzle database schema
+  schema.ts           - Drizzle database schema (users, sessions, results, canonical_biomarkers)
 ```
 
 ## Color Palette
@@ -75,11 +78,17 @@ shared/
 - POST /api/biomarker-info - Get educational info about a biomarker
 - POST /api/phenotypic-age - Calculate phenotypic age
 
+## Canonical Biomarker Normalization (Phase 1)
+- `canonical_biomarkers` table with 20 seeded biomarkers, each with aliases for fuzzy matching
+- Unit conversion utility supporting: mg/dL↔mmol/L (glucose, cholesterol, triglycerides), ng/mL↔µg/L, g/dL↔g/L, %↔mmol/mol (HbA1c)
+- Session save logic maps biomarker names to canonical entries via alias matching, converts to standard units
+- Results store both raw (rawValue, rawUnit) and normalized (normalizedValue, normalizedUnit) values
+- Seed script: `npx tsx server/seed-biomarkers.ts`
+
 ## Dependencies
 - @expo-google-fonts/inter - Custom typography
 - expo-image-picker - Camera and photo library access
 - expo-document-picker - PDF file selection
-- expo-file-system - File handling
 - expo-secure-store - Encrypted storage
 - expo-crypto - Secure ID generation
 - react-native-svg - SVG charts

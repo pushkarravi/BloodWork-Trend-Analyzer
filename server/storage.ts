@@ -124,6 +124,11 @@ export class DatabaseStorage implements IStorage {
         referenceMin: bloodTestResults.referenceMin,
         referenceMax: bloodTestResults.referenceMax,
         status: bloodTestResults.status,
+        rawValue: bloodTestResults.rawValue,
+        rawUnit: bloodTestResults.rawUnit,
+        normalizedValue: bloodTestResults.normalizedValue,
+        normalizedUnit: bloodTestResults.normalizedUnit,
+        canonicalBiomarkerId: bloodTestResults.canonicalBiomarkerId,
         createdAt: bloodTestResults.createdAt,
         testDate: bloodTestSessions.testDate,
       })
@@ -149,6 +154,11 @@ export class DatabaseStorage implements IStorage {
         referenceMin: bloodTestResults.referenceMin,
         referenceMax: bloodTestResults.referenceMax,
         status: bloodTestResults.status,
+        rawValue: bloodTestResults.rawValue,
+        rawUnit: bloodTestResults.rawUnit,
+        normalizedValue: bloodTestResults.normalizedValue,
+        normalizedUnit: bloodTestResults.normalizedUnit,
+        canonicalBiomarkerId: bloodTestResults.canonicalBiomarkerId,
         createdAt: bloodTestResults.createdAt,
         testDate: bloodTestSessions.testDate,
       })

@@ -2,6 +2,8 @@ import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "node:http";
 import { GoogleGenAI } from "@google/genai";
 import { storage } from "./storage";
+import { matchCanonicalBiomarker } from "./biomarker-matcher";
+import { convertToStandardUnit } from "./unit-conversion";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
@@ -46,12 +48,48 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       let createdResults: any[] = [];
       if (results && results.length > 0) {
-        const resultsWithSession = results.map((r: any) => ({
-          ...r,
-          sessionId: session.id,
-          status: calculateStatus(r.value, r.referenceMin, r.referenceMax),
-        }));
-        createdResults = await storage.createResults(resultsWithSession);
+        const normalizedResults = [];
+        for (const r of results) {
+          const canonical = await matchCanonicalBiomarker(r.biomarkerName);
+          let rawValue = r.value;
+          let rawUnit = r.unit;
+          let normalizedValue: number | null = null;
+          let normalizedUnit: string | null = null;
+          let canonicalBiomarkerId: number | null = null;
+
+          if (canonical) {
+            canonicalBiomarkerId = canonical.id;
+            if (r.unit && r.unit !== canonical.standardUnit) {
+              try {
+                normalizedValue = convertToStandardUnit(
+                  r.value,
+                  r.unit,
+                  canonical.standardUnit,
+                  canonical.canonicalName,
+                );
+                normalizedUnit = canonical.standardUnit;
+              } catch {
+                normalizedValue = null;
+                normalizedUnit = null;
+              }
+            } else {
+              normalizedValue = r.value;
+              normalizedUnit = canonical.standardUnit;
+            }
+          }
+
+          normalizedResults.push({
+            ...r,
+            sessionId: session.id,
+            status: calculateStatus(r.value, r.referenceMin, r.referenceMax),
+            rawValue,
+            rawUnit,
+            normalizedValue,
+            normalizedUnit,
+            canonicalBiomarkerId,
+          });
+        }
+        createdResults = await storage.createResults(normalizedResults);
       }
 
       res.status(201).json({ ...session, results: createdResults });
