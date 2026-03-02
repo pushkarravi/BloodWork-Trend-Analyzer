@@ -162,17 +162,65 @@ export default function AddScreen() {
     }
   }, []);
 
-  const handleUploadPdf = useCallback(async () => {
+  const parsePdfToBase64 = useCallback(async (uri: string): Promise<string> => {
+    const response = await fetch(uri);
+    const blob = await response.blob();
+    return new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const dataUrl = reader.result as string;
+        resolve(dataUrl.split(",")[1]);
+      };
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }, []);
+
+  const processSinglePdf = useCallback(async (assets: DocumentPicker.DocumentPickerAsset[]) => {
     try {
-      const result = await DocumentPicker.getDocumentAsync({
-        type: "application/pdf",
-        copyToCacheDirectory: true,
-        multiple: true,
+      const asset = assets[0];
+      setScanning(true);
+      setMode("scan");
+      setScanProgress({ current: 1, total: 1 });
+
+      const fileBase64 = await parsePdfToBase64(asset.uri);
+      const res = await apiRequest("POST", "/api/parse-lab-report", {
+        imageBase64: fileBase64,
+        mimeType: "application/pdf",
       });
+      const parsed = await res.json();
 
-      if (result.canceled || !result.assets || result.assets.length === 0) return;
+      if (parsed.testDate) setTestDate(parsed.testDate.split("T")[0]);
+      if (parsed.labName) setLabName(parsed.labName);
 
-      const assets = result.assets;
+      if (parsed.results && parsed.results.length > 0) {
+        setResults(
+          parsed.results.map((r: any) => ({
+            biomarkerName: r.biomarkerName || "",
+            biomarkerCategory: r.biomarkerCategory || "Other",
+            value: r.value?.toString() || "",
+            unit: r.unit || "",
+            referenceMin: r.referenceMin?.toString() || "",
+            referenceMax: r.referenceMax?.toString() || "",
+          })),
+        );
+        setMode("review");
+        if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      } else {
+        Alert.alert("No results found", "Could not extract biomarker data from this PDF.");
+        setMode("choose");
+      }
+    } catch (err: any) {
+      Alert.alert("Upload Failed", err.message || "Failed to process the PDF file.");
+      setMode("choose");
+    } finally {
+      setScanning(false);
+      setScanProgress({ current: 0, total: 0 });
+    }
+  }, [parsePdfToBase64]);
+
+  const processMultiPdfMerged = useCallback(async (assets: DocumentPicker.DocumentPickerAsset[]) => {
+    try {
       setScanning(true);
       setMode("scan");
       setScanProgress({ current: 1, total: assets.length });
@@ -183,20 +231,7 @@ export default function AddScreen() {
 
       for (let i = 0; i < assets.length; i++) {
         setScanProgress({ current: i + 1, total: assets.length });
-
-        const asset = assets[i];
-        const response = await fetch(asset.uri);
-        const blob = await response.blob();
-        const fileBase64 = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const dataUrl = reader.result as string;
-            resolve(dataUrl.split(",")[1]);
-          };
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-
+        const fileBase64 = await parsePdfToBase64(assets[i].uri);
         const res = await apiRequest("POST", "/api/parse-lab-report", {
           imageBase64: fileBase64,
           mimeType: "application/pdf",
@@ -207,15 +242,17 @@ export default function AddScreen() {
         if (!mergedLabName && parsed.labName) mergedLabName = parsed.labName;
 
         if (parsed.results && parsed.results.length > 0) {
-          const mapped = parsed.results.map((r: any) => ({
-            biomarkerName: r.biomarkerName || "",
-            biomarkerCategory: r.biomarkerCategory || "Other",
-            value: r.value?.toString() || "",
-            unit: r.unit || "",
-            referenceMin: r.referenceMin?.toString() || "",
-            referenceMax: r.referenceMax?.toString() || "",
-          }));
-          mergedResults = [...mergedResults, ...mapped];
+          mergedResults = [
+            ...mergedResults,
+            ...parsed.results.map((r: any) => ({
+              biomarkerName: r.biomarkerName || "",
+              biomarkerCategory: r.biomarkerCategory || "Other",
+              value: r.value?.toString() || "",
+              unit: r.unit || "",
+              referenceMin: r.referenceMin?.toString() || "",
+              referenceMax: r.referenceMax?.toString() || "",
+            })),
+          ];
         }
       }
 
@@ -234,17 +271,127 @@ export default function AddScreen() {
         setMode("review");
         if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } else {
-        Alert.alert("No results found", "Could not extract biomarker data from the selected PDFs. Try different files.");
+        Alert.alert("No results found", "Could not extract biomarker data from the selected PDFs.");
         setMode("choose");
       }
     } catch (err: any) {
-      Alert.alert("Upload Failed", err.message || "Failed to process the PDF file.");
+      Alert.alert("Upload Failed", err.message || "Failed to process the PDF files.");
       setMode("choose");
     } finally {
       setScanning(false);
       setScanProgress({ current: 0, total: 0 });
     }
-  }, []);
+  }, [parsePdfToBase64]);
+
+  const processMultiPdfSeparate = useCallback(async (assets: DocumentPicker.DocumentPickerAsset[]) => {
+    try {
+      setScanning(true);
+      setMode("scan");
+      setScanProgress({ current: 1, total: assets.length });
+
+      let sessionsCreated = 0;
+      let totalBiomarkers = 0;
+      let failures = 0;
+
+      for (let i = 0; i < assets.length; i++) {
+        setScanProgress({ current: i + 1, total: assets.length });
+        try {
+          const fileBase64 = await parsePdfToBase64(assets[i].uri);
+          const res = await apiRequest("POST", "/api/parse-lab-report", {
+            imageBase64: fileBase64,
+            mimeType: "application/pdf",
+          });
+          const parsed = await res.json();
+
+          if (parsed.results && parsed.results.length > 0) {
+            const sessionDate = parsed.testDate
+              ? new Date(parsed.testDate).toISOString()
+              : new Date().toISOString();
+
+            const payload = {
+              testDate: sessionDate,
+              labName: parsed.labName || null,
+              notes: null,
+              results: parsed.results
+                .filter((r: any) => r.value != null && String(r.value).trim() !== "" && !isNaN(parseFloat(String(r.value))))
+                .map((r: any) => ({
+                  biomarkerName: r.biomarkerName || "Unknown",
+                  biomarkerCategory: r.biomarkerCategory || "Other",
+                  value: parseFloat(String(r.value)),
+                  unit: r.unit || "",
+                  referenceMin: r.referenceMin != null ? parseFloat(String(r.referenceMin)) : null,
+                  referenceMax: r.referenceMax != null ? parseFloat(String(r.referenceMax)) : null,
+                })),
+            };
+
+            await apiRequest("POST", "/api/sessions", payload);
+            sessionsCreated++;
+            totalBiomarkers += payload.results.length;
+          } else {
+            failures++;
+          }
+        } catch {
+          failures++;
+        }
+      }
+
+      queryClient.invalidateQueries({ queryKey: ["/api/results"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/sessions"] });
+
+      if (sessionsCreated > 0) {
+        if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        const failText = failures > 0 ? `\n${failures} file(s) could not be processed.` : "";
+        Alert.alert(
+          "Sessions Created",
+          `${sessionsCreated} session(s) saved with ${totalBiomarkers} biomarkers total.${failText}`,
+        );
+      } else {
+        Alert.alert("No results found", "Could not extract biomarker data from the selected PDFs.");
+      }
+      setMode("choose");
+    } finally {
+      setScanning(false);
+      setScanProgress({ current: 0, total: 0 });
+    }
+  }, [parsePdfToBase64]);
+
+  const handleUploadPdf = useCallback(async () => {
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: "application/pdf",
+        copyToCacheDirectory: true,
+        multiple: true,
+      });
+
+      if (result.canceled || !result.assets || result.assets.length === 0) return;
+
+      const assets = result.assets;
+
+      if (assets.length === 1) {
+        await processSinglePdf(assets);
+      } else {
+        Alert.alert(
+          `${assets.length} PDFs Selected`,
+          "How would you like to handle these files?",
+          [
+            { text: "Cancel", style: "cancel" },
+            {
+              text: "Merge into One",
+              onPress: () => processMultiPdfMerged(assets),
+            },
+            {
+              text: "Separate Sessions",
+              style: "default",
+              onPress: () => processMultiPdfSeparate(assets),
+            },
+          ],
+        );
+      }
+    } catch (err: any) {
+      Alert.alert("Upload Failed", err.message || "Failed to process the PDF file.");
+      setMode("choose");
+    }
+  }, [processSinglePdf, processMultiPdfMerged, processMultiPdfSeparate]);
 
   const addBiomarker = useCallback((biomarker: typeof COMMON_BIOMARKERS[0]) => {
     setResults((prev) => [
