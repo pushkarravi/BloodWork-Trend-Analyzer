@@ -4,6 +4,11 @@ import { GoogleGenAI } from "@google/genai";
 import { storage } from "./storage";
 import { matchCanonicalBiomarker } from "./biomarker-matcher";
 import { convertToStandardUnit } from "./unit-conversion";
+import { computeDerivedMetrics } from "./derived-metrics";
+import { calculateTrends } from "./trend-engine";
+import { db } from "./db";
+import { trendSnapshots } from "@shared/schema";
+import { eq } from "drizzle-orm";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
@@ -92,7 +97,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         createdResults = await storage.createResults(normalizedResults);
       }
 
-      res.status(201).json({ ...session, results: createdResults });
+      await computeDerivedMetrics(session.id);
+      await calculateTrends(session.id);
+
+      const allResults = await storage.getResultsBySession(session.id);
+      res.status(201).json({ ...session, results: allResults });
     } catch (error) {
       console.error("Error creating session:", error);
       res.status(500).json({ error: "Failed to create session" });
@@ -132,6 +141,30 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
     },
   );
+
+  app.get("/api/trends", async (_req: Request, res: Response) => {
+    try {
+      const trends = await db.select().from(trendSnapshots);
+      res.json(trends);
+    } catch (error) {
+      console.error("Error fetching trends:", error);
+      res.status(500).json({ error: "Failed to fetch trends" });
+    }
+  });
+
+  app.get("/api/trends/:biomarkerName", async (req: Request, res: Response) => {
+    try {
+      const [trend] = await db
+        .select()
+        .from(trendSnapshots)
+        .where(eq(trendSnapshots.biomarkerName, req.params.biomarkerName));
+      if (!trend) return res.status(404).json({ error: "No trend data" });
+      res.json(trend);
+    } catch (error) {
+      console.error("Error fetching trend:", error);
+      res.status(500).json({ error: "Failed to fetch trend" });
+    }
+  });
 
   app.post("/api/parse-lab-report", async (req: Request, res: Response) => {
     try {

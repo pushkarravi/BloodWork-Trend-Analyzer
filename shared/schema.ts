@@ -60,7 +60,30 @@ export const bloodTestResults = pgTable("blood_test_results", {
   canonicalBiomarkerId: integer("canonical_biomarker_id").references(
     () => canonicalBiomarkers.id,
   ),
+  isDerived: boolean("is_derived").notNull().default(false),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const derivedMetrics = pgTable("derived_metrics", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  requiredBiomarkers: text("required_biomarkers")
+    .array()
+    .notNull()
+    .default(sql`'{}'::text[]`),
+  formulaKey: text("formula_key").notNull(),
+  outputUnit: text("output_unit").notNull(),
+  riskThresholds: jsonb("risk_thresholds"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const trendSnapshots = pgTable("trend_snapshots", {
+  id: serial("id").primaryKey(),
+  biomarkerName: text("biomarker_name").notNull().unique(),
+  slope: real("slope"),
+  percentChange: real("percent_change"),
+  trendClassification: text("trend_classification").notNull().default("stable"),
+  calculatedAt: timestamp("calculated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
 export const insertUserSchema = createInsertSchema(users).pick({
@@ -89,6 +112,15 @@ export const insertCanonicalBiomarkerSchema = createInsertSchema(
   createdAt: true,
 });
 
+export const insertDerivedMetricSchema = createInsertSchema(derivedMetrics).omit({
+  id: true,
+  createdAt: true,
+});
+
+export const insertTrendSnapshotSchema = createInsertSchema(trendSnapshots).omit({
+  id: true,
+});
+
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
 export type BloodTestSession = typeof bloodTestSessions.$inferSelect;
@@ -99,3 +131,7 @@ export type BloodTestResult = typeof bloodTestResults.$inferSelect;
 export type InsertBloodTestResult = z.infer<typeof insertBloodTestResultSchema>;
 export type CanonicalBiomarker = typeof canonicalBiomarkers.$inferSelect;
 export type InsertCanonicalBiomarker = z.infer<typeof insertCanonicalBiomarkerSchema>;
+export type DerivedMetric = typeof derivedMetrics.$inferSelect;
+export type InsertDerivedMetric = z.infer<typeof insertDerivedMetricSchema>;
+export type TrendSnapshot = typeof trendSnapshots.$inferSelect;
+export type InsertTrendSnapshot = z.infer<typeof insertTrendSnapshotSchema>;

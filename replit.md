@@ -12,10 +12,13 @@ A comprehensive mobile health tracking app for iOS that helps users track and an
 ## Key Features
 - Manual blood work entry with 1000+ biomarker database
 - Photo/image scan of lab reports with AI-powered OCR extraction
+- Multi-PDF upload with merge or separate session options
 - Color-coded status indicators (green=optimal, yellow=borderline, red=critical)
 - Historical trend charts for each biomarker
+- Derived metrics engine (TG/HDL ratio, Non-HDL cholesterol, Estimated Avg Glucose)
+- Trend detection engine (improving/worsening/stable classification via linear regression)
 - Phenotypic age calculation using Levine PhenoAge algorithm
-- AI-generated daily health action plans
+- AI-generated daily health action plans with custom notes
 - Educational content library organized by biomarker category
 - Timeline view with sorting and filtering
 
@@ -27,9 +30,9 @@ app/
     index.tsx         - Dashboard screen
     timeline.tsx      - Timeline view with sorting/filtering
     add.tsx           - Add results (scan, upload, manual entry)
-    plan.tsx          - AI action plan with progress tracking
+    plan.tsx          - AI action plan with progress tracking + custom notes
     learn.tsx         - Educational content library
-  biomarker/[name].tsx - Biomarker detail with trend chart
+  biomarker/[name].tsx - Biomarker detail with trend chart + trend classification badge
   session/[id].tsx     - Test session detail view
   _layout.tsx          - Root layout with Stack navigation
 
@@ -46,15 +49,18 @@ constants/
 
 server/
   index.ts            - Express server setup
-  routes.ts           - API routes (sessions, results, AI endpoints)
+  routes.ts           - API routes (sessions, results, trends, AI endpoints)
   storage.ts          - Database storage layer
   db.ts               - Database connection
   unit-conversion.ts  - Unit conversion utility (mg/dL↔mmol/L, ng/mL↔µg/L, etc.)
   biomarker-matcher.ts - Canonical biomarker name matching via aliases
+  derived-metrics.ts  - Derived metrics engine (computes synthetic biomarkers)
+  trend-engine.ts     - Trend calculation engine (linear regression + classification)
   seed-biomarkers.ts  - Seed script for canonical_biomarkers table
+  seed-derived-metrics.ts - Seed script for derived_metrics definitions
 
 shared/
-  schema.ts           - Drizzle database schema (users, sessions, results, canonical_biomarkers)
+  schema.ts           - Drizzle database schema (users, sessions, results, canonical_biomarkers, derived_metrics, trend_snapshots)
 ```
 
 ## Color Palette
@@ -69,10 +75,12 @@ shared/
 ## API Endpoints
 - GET /api/sessions - List all test sessions
 - GET /api/sessions/:id - Get session with results
-- POST /api/sessions - Create session with results
+- POST /api/sessions - Create session with results (triggers derived metrics + trend calculations)
 - DELETE /api/sessions/:id - Delete session
-- GET /api/results - Get all results
+- GET /api/results - Get all results (includes derived metrics with isDerived flag)
 - GET /api/results/biomarker/:name - Get results for specific biomarker
+- GET /api/trends - Get all trend snapshots
+- GET /api/trends/:biomarkerName - Get trend for specific biomarker
 - POST /api/parse-lab-report - AI-powered lab report image parsing
 - POST /api/action-plan - Generate AI health action plan
 - POST /api/biomarker-info - Get educational info about a biomarker
@@ -84,6 +92,20 @@ shared/
 - Session save logic maps biomarker names to canonical entries via alias matching, converts to standard units
 - Results store both raw (rawValue, rawUnit) and normalized (normalizedValue, normalizedUnit) values
 - Seed script: `npx tsx server/seed-biomarkers.ts`
+
+## Derived Metrics Engine (Phase 2)
+- `derived_metrics` table defines synthetic biomarkers with required inputs, formula keys, and risk thresholds
+- 3 seeded metrics: TG/HDL Ratio, Non-HDL Cholesterol, Estimated Avg Glucose
+- `computeDerivedMetrics(sessionId)` runs after every session save
+- Derived results stored in blood_test_results with isDerived=true, category "Derived Metrics"
+- Seed script: `npx tsx server/seed-derived-metrics.ts`
+
+## Trend Engine (Phase 3)
+- `trend_snapshots` table stores per-biomarker trend data (slope, percentChange, classification)
+- `calculateTrends(sessionId)` runs after every session save
+- Uses linear regression on last 5 data points per biomarker
+- Classification: improving (moving toward optimal), worsening (moving away), stable (<5% change)
+- Frontend shows trend badges on biomarker detail and trend icons on dashboard
 
 ## Dependencies
 - @expo-google-fonts/inter - Custom typography

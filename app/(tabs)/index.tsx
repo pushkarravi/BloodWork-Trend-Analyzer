@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from "react";
+import React, { useState, useCallback, useMemo } from "react";
 import {
   StyleSheet,
   Text,
@@ -80,6 +80,20 @@ export default function DashboardScreen() {
   const { data: sessions } = useQuery<any[]>({
     queryKey: ["/api/sessions"],
   });
+
+  const { data: trends } = useQuery<any[]>({
+    queryKey: ["/api/trends"],
+  });
+
+  const trendMap = useMemo(() => {
+    const map = new Map<string, any>();
+    if (trends) {
+      for (const t of trends) {
+        map.set(t.biomarkerName, t);
+      }
+    }
+    return map;
+  }, [trends]);
 
   const latestResults = React.useMemo(() => {
     if (!results || results.length === 0) return [];
@@ -293,30 +307,54 @@ export default function DashboardScreen() {
                   <Text style={styles.categoryTitle}>{category}</Text>
                   <Text style={styles.categoryCount}>{items.length}</Text>
                 </View>
-                {items.map((r: any) => (
-                  <Pressable
-                    key={r.id}
-                    style={({ pressed }) => [styles.resultRow, pressed && { opacity: 0.7 }]}
-                    onPress={() =>
-                      router.push({
-                        pathname: "/biomarker/[name]",
-                        params: { name: r.biomarkerName },
-                      })
-                    }
-                  >
-                    <View style={[styles.statusDot, { backgroundColor: getStatusColor(r.status) }]} />
-                    <View style={styles.resultInfo}>
-                      <Text style={styles.resultName}>{r.biomarkerName}</Text>
-                    </View>
-                    <View style={styles.resultValueContainer}>
-                      <Text style={styles.resultValue}>
-                        {r.value % 1 === 0 ? r.value : r.value.toFixed(1)}
-                      </Text>
-                      <Text style={styles.resultUnit}>{r.unit}</Text>
-                    </View>
-                    <Feather name="chevron-right" size={16} color={Colors.textTertiary} />
-                  </Pressable>
-                ))}
+                {items.map((r: any) => {
+                  const isDerived = r.isDerived === true || r.biomarkerCategory === "Derived Metrics";
+                  const trend = trendMap.get(r.biomarkerName);
+                  const trendIconName = trend?.trendClassification === "improving"
+                    ? "trending-up"
+                    : trend?.trendClassification === "worsening"
+                      ? "trending-down"
+                      : "remove";
+                  const trendColor = trend?.trendClassification === "improving"
+                    ? Colors.statusGreen
+                    : trend?.trendClassification === "worsening"
+                      ? Colors.statusRed
+                      : Colors.textTertiary;
+                  return (
+                    <Pressable
+                      key={r.id}
+                      style={({ pressed }) => [styles.resultRow, pressed && { opacity: 0.7 }]}
+                      onPress={() =>
+                        router.push({
+                          pathname: "/biomarker/[name]",
+                          params: { name: r.biomarkerName },
+                        })
+                      }
+                    >
+                      <View style={[styles.statusDot, { backgroundColor: getStatusColor(r.status) }]} />
+                      <View style={styles.resultInfo}>
+                        <View style={styles.resultNameRow}>
+                          <Text style={styles.resultName}>{r.biomarkerName}</Text>
+                          {isDerived && (
+                            <View style={styles.derivedBadge}>
+                              <Text style={styles.derivedBadgeText}>Derived</Text>
+                            </View>
+                          )}
+                        </View>
+                      </View>
+                      <View style={styles.resultValueContainer}>
+                        <Text style={styles.resultValue}>
+                          {r.value % 1 === 0 ? r.value : r.value.toFixed(1)}
+                        </Text>
+                        <Text style={styles.resultUnit}>{r.unit}</Text>
+                      </View>
+                      {trend && (
+                        <Ionicons name={trendIconName} size={16} color={trendColor} style={{ marginRight: 4 }} />
+                      )}
+                      <Feather name="chevron-right" size={16} color={Colors.textTertiary} />
+                    </Pressable>
+                  );
+                })}
               </View>
             ))}
           </CollapsibleSection>
@@ -504,6 +542,22 @@ const styles = StyleSheet.create({
   },
   resultInfo: {
     flex: 1,
+  },
+  resultNameRow: {
+    flexDirection: "row" as const,
+    alignItems: "center" as const,
+  },
+  derivedBadge: {
+    backgroundColor: "#7C4DFF",
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginLeft: 8,
+  },
+  derivedBadgeText: {
+    color: "#FFFFFF",
+    fontSize: 9,
+    fontWeight: "700" as const,
   },
   resultName: {
     fontSize: 14,

@@ -26,6 +26,16 @@ export default function BiomarkerDetailScreen() {
     enabled: !!name,
   });
 
+  const { data: trendData } = useQuery<{
+    biomarkerName: string;
+    trendClassification: string;
+    slope: number;
+    percentChange: number;
+  }>({
+    queryKey: ["/api/trends", name],
+    enabled: !!name,
+  });
+
   const biomarkerRef = getBiomarkerByName(name || "");
 
   if (isLoading) {
@@ -89,6 +99,22 @@ export default function BiomarkerDetailScreen() {
           </View>
         )}
         {latest && <StatusBadge status={latest.status} />}
+
+        {trendData?.trendClassification && (() => {
+          const classification = trendData.trendClassification.toLowerCase();
+          const trendColor = classification === "improving" ? "#66BB6A" : classification === "worsening" ? "#EF5350" : Colors.textTertiary;
+          const trendIcon: "trending-down" | "trending-up" | "remove" = classification === "improving" ? "trending-up" : classification === "worsening" ? "trending-down" : "remove";
+          const trendLabel = classification === "improving" ? "Improving" : classification === "worsening" ? "Worsening" : "Stable";
+          const pctChange = trendData.percentChange;
+          const pctStr = pctChange >= 0 ? `+${pctChange.toFixed(1)}%` : `${pctChange.toFixed(1)}%`;
+          return (
+            <View style={[styles.trendBadge, { backgroundColor: trendColor + "1A" }]}>
+              <Ionicons name={trendIcon} size={16} color={trendColor} />
+              <Text style={[styles.trendBadgeText, { color: trendColor }]}>{trendLabel}</Text>
+              <Text style={[styles.trendBadgeText, { color: trendColor }]}>{pctStr}</Text>
+            </View>
+          );
+        })()}
 
         {trend && trendDelta !== null && (
           <View style={styles.trendRow}>
@@ -165,6 +191,8 @@ const styles = StyleSheet.create({
   heroValue: { flexDirection: "row", alignItems: "baseline", gap: 6, marginBottom: 10 },
   currentValue: { fontSize: 48, fontWeight: "700" as const },
   unitText: { fontSize: 18, color: Colors.textSecondary, fontWeight: "500" as const },
+  trendBadge: { flexDirection: "row", alignItems: "center", gap: 4, paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16, marginTop: 12 },
+  trendBadgeText: { fontSize: 13, fontWeight: "600" as const },
   trendRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 10 },
   trendText: { fontSize: 13, color: Colors.textSecondary },
   section: { paddingHorizontal: 20, marginTop: 24 },
