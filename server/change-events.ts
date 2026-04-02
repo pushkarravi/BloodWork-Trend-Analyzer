@@ -54,15 +54,21 @@ export async function detectChangeEvents(sessionId: number): Promise<void> {
 
     const prevMap = new Map(prevResults.map((r) => [r.biomarkerName, r]));
 
-    // Collect all prior-session values per biomarker to compute pre-current-session slopes.
-    // This avoids relying on trendSnapshots which have already been updated with the current session.
+    // Query prior-session values ordered by test date so the slope computed
+    // from these points reflects the actual chronological trend before this session.
     const priorHistoryRows = await db
-      .select({ sessionId: bloodTestResults.sessionId, biomarkerName: bloodTestResults.biomarkerName, value: bloodTestResults.value })
+      .select({
+        biomarkerName: bloodTestResults.biomarkerName,
+        value: bloodTestResults.value,
+        testDate: bloodTestSessions.testDate,
+      })
       .from(bloodTestResults)
+      .innerJoin(bloodTestSessions, eq(bloodTestResults.sessionId, bloodTestSessions.id))
       .where(and(
         inArray(bloodTestResults.sessionId, priorSessionIds),
         eq(bloodTestResults.isDerived, false)
-      ));
+      ))
+      .orderBy(asc(bloodTestSessions.testDate));
 
     const priorByBiomarker = new Map<string, number[]>();
     for (const row of priorHistoryRows) {

@@ -241,7 +241,12 @@ Return ONLY valid JSON in this exact format:
           .json({ error: "Could not parse lab report. Please try again." });
       }
 
-      const parsed = JSON.parse(jsonMatch[0]);
+      let parsed: any;
+      try {
+        parsed = JSON.parse(jsonMatch[0]);
+      } catch {
+        return res.status(422).json({ error: "AI model returned invalid format — please retry" });
+      }
 
       if (parsed.results && Array.isArray(parsed.results)) {
         const seen = new Set<string>();
@@ -314,7 +319,12 @@ Return ONLY valid JSON array:
         return res.status(422).json({ error: "Could not generate action plan" });
       }
 
-      const plan = JSON.parse(jsonMatch[0]);
+      let plan: any;
+      try {
+        plan = JSON.parse(jsonMatch[0]);
+      } catch {
+        return res.status(422).json({ error: "AI model returned invalid format — please retry" });
+      }
       res.json(plan);
     } catch (error) {
       console.error("Error generating action plan:", error);
@@ -351,7 +361,12 @@ Return ONLY valid JSON:
         return res.status(422).json({ error: "Could not get biomarker info" });
       }
 
-      const info = JSON.parse(jsonMatch[0]);
+      let info: any;
+      try {
+        info = JSON.parse(jsonMatch[0]);
+      } catch {
+        return res.status(422).json({ error: "AI model returned invalid format — please retry" });
+      }
       res.json(info);
     } catch (error) {
       console.error("Error getting biomarker info:", error);
@@ -554,10 +569,14 @@ Return ONLY valid JSON:
       const name = decodeURIComponent(req.params.name);
       const explanation = await getOrCreateExplanation(name);
       if (!explanation) {
-        return res.status(404).json({ error: "No data found for this biomarker" });
+        return res.status(404).json({ error: "No results found for this biomarker in the latest session" });
       }
       res.json(explanation);
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.message === "MODEL_FORMAT_ERROR") {
+        console.error("Error fetching explanation (model format):", error);
+        return res.status(422).json({ error: "AI model returned invalid format — please retry" });
+      }
       console.error("Error fetching explanation:", error);
       res.status(500).json({ error: "Failed to fetch explanation" });
     }

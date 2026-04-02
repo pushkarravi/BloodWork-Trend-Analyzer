@@ -127,7 +127,7 @@ STRICT LANGUAGE RULES — every field MUST follow these:
     const jsonMatch = text.match(/\{[\s\S]*\}/);
     if (!jsonMatch) {
       console.error("Gemini did not return valid JSON for", biomarkerName);
-      return null;
+      throw new Error("MODEL_FORMAT_ERROR");
     }
 
     let parsed: BiomarkerExplanationOutput;
@@ -135,12 +135,12 @@ STRICT LANGUAGE RULES — every field MUST follow these:
       parsed = JSON.parse(jsonMatch[0]);
     } catch {
       console.error("Failed to parse Gemini JSON for", biomarkerName);
-      return null;
+      throw new Error("MODEL_FORMAT_ERROR");
     }
 
     if (!parsed.summary || !parsed.contributing_factors || !parsed.lifestyle_considerations || !parsed.monitoring_note) {
       console.error("Gemini JSON missing required fields for", biomarkerName);
-      return null;
+      throw new Error("MODEL_FORMAT_ERROR");
     }
 
     await db.insert(biomarkerExplanations).values({
