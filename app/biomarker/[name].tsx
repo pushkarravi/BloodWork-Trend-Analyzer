@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -17,9 +17,24 @@ import { StatusBadge, getStatusColor } from "@/components/StatusBadge";
 import { TrendChart } from "@/components/TrendChart";
 import { getBiomarkerByName } from "@/constants/biomarkers";
 
+type ExplanationData = {
+  summary: string;
+  contributing_factors: string[];
+  lifestyle_considerations: string[];
+  monitoring_note: string;
+};
+
+type InsightItem = {
+  biomarkerName: string;
+  riskScore: number;
+  rank: number;
+  systemCategory: string | null;
+};
+
 export default function BiomarkerDetailScreen() {
   const { name } = useLocalSearchParams<{ name: string }>();
   const insets = useSafeAreaInsets();
+  const [explanationExpanded, setExplanationExpanded] = useState(false);
 
   const { data: results, isLoading, isError, refetch } = useQuery<any[]>({
     queryKey: ["/api/results/biomarker", name],
@@ -34,6 +49,22 @@ export default function BiomarkerDetailScreen() {
   }>({
     queryKey: ["/api/trends", name],
     enabled: !!name,
+  });
+
+  const { data: insightsData } = useQuery<{ insights: InsightItem[]; systemScores: any[] }>({
+    queryKey: ["/api/insights"],
+  });
+
+  const thisInsight = insightsData?.insights.find((i) => i.biomarkerName === name);
+
+  const {
+    data: explanation,
+    isLoading: explanationLoading,
+    isError: explanationError,
+  } = useQuery<ExplanationData>({
+    queryKey: ["/api/biomarker-explanation", name],
+    enabled: !!name && explanationExpanded,
+    retry: 1,
   });
 
   const biomarkerRef = getBiomarkerByName(name || "");
@@ -100,6 +131,20 @@ export default function BiomarkerDetailScreen() {
         )}
         {latest && <StatusBadge status={latest.status} />}
 
+        <View style={styles.metaRow}>
+          {thisInsight?.systemCategory && (
+            <View style={styles.categoryPill}>
+              <Text style={styles.categoryText}>{thisInsight.systemCategory}</Text>
+            </View>
+          )}
+          {thisInsight && (
+            <View style={styles.riskPill}>
+              <Ionicons name="alert-circle-outline" size={12} color={Colors.textSecondary} />
+              <Text style={styles.riskPillText}>Risk {thisInsight.riskScore.toFixed(3)}</Text>
+            </View>
+          )}
+        </View>
+
         {trendData?.trendClassification && (() => {
           const classification = trendData.trendClassification.toLowerCase();
           const trendColor = classification === "improving" ? "#66BB6A" : classification === "worsening" ? "#EF5350" : Colors.textTertiary;
@@ -146,6 +191,59 @@ export default function BiomarkerDetailScreen() {
             </Text>
           </View>
         )}
+      </View>
+
+      <View style={styles.section}>
+        <Pressable
+          style={styles.whyCard}
+          onPress={() => setExplanationExpanded((v) => !v)}
+        >
+          <View style={styles.whyHeader}>
+            <Ionicons name="information-circle-outline" size={20} color={Colors.primary} />
+            <Text style={styles.whyTitle}>Why this matters</Text>
+            <Ionicons
+              name={explanationExpanded ? "chevron-up" : "chevron-down"}
+              size={18}
+              color={Colors.textSecondary}
+            />
+          </View>
+
+          {explanationExpanded && (
+            explanationLoading ? (
+              <View style={styles.whyLoading}>
+                <ActivityIndicator size="small" color={Colors.primary} />
+                <Text style={styles.whyLoadingText}>Generating explanation...</Text>
+              </View>
+            ) : explanationError || !explanation ? (
+              <Text style={styles.whyError}>Unable to load explanation. Tap to retry.</Text>
+            ) : (
+              <View style={styles.whyContent}>
+                <Text style={styles.whySummary}>{explanation.summary}</Text>
+
+                <Text style={styles.whySubhead}>Contributing Factors</Text>
+                {explanation.contributing_factors.map((f, i) => (
+                  <View key={i} style={styles.whyBullet}>
+                    <View style={styles.whyDot} />
+                    <Text style={styles.whyBulletText}>{f}</Text>
+                  </View>
+                ))}
+
+                <Text style={styles.whySubhead}>Lifestyle Considerations</Text>
+                {explanation.lifestyle_considerations.map((c, i) => (
+                  <View key={i} style={styles.whyBullet}>
+                    <View style={[styles.whyDot, { backgroundColor: Colors.statusGreen }]} />
+                    <Text style={styles.whyBulletText}>{c}</Text>
+                  </View>
+                ))}
+
+                <View style={styles.whyNoteCard}>
+                  <Ionicons name="time-outline" size={14} color={Colors.textSecondary} />
+                  <Text style={styles.whyNoteText}>{explanation.monitoring_note}</Text>
+                </View>
+              </View>
+            )
+          )}
+        </Pressable>
       </View>
 
       <View style={styles.section}>
@@ -200,6 +298,38 @@ const styles = StyleSheet.create({
   legendRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
   legendDot: { width: 16, height: 10, borderRadius: 3 },
   legendText: { fontSize: 12, color: Colors.textTertiary },
+  metaRow: { flexDirection: "row", gap: 8, marginTop: 10, flexWrap: "wrap" as const, justifyContent: "center" },
+  categoryPill: {
+    paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10,
+    backgroundColor: Colors.primary + "15",
+  },
+  categoryText: { fontSize: 12, fontWeight: "600" as const, color: Colors.primary },
+  riskPill: {
+    flexDirection: "row", alignItems: "center", gap: 4,
+    paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10,
+    backgroundColor: Colors.cardBorder,
+  },
+  riskPillText: { fontSize: 12, color: Colors.textSecondary },
+  whyCard: {
+    backgroundColor: Colors.card, borderRadius: 14, padding: 16,
+    borderWidth: 1, borderColor: Colors.cardBorder,
+  },
+  whyHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
+  whyTitle: { flex: 1, fontSize: 16, fontWeight: "600" as const, color: Colors.text },
+  whyContent: { marginTop: 14 },
+  whySummary: { fontSize: 14, color: Colors.text, lineHeight: 21, marginBottom: 14 },
+  whySubhead: { fontSize: 13, fontWeight: "700" as const, color: Colors.textSecondary, marginBottom: 8, textTransform: "uppercase" as const, letterSpacing: 0.4 },
+  whyBullet: { flexDirection: "row", alignItems: "flex-start", gap: 8, marginBottom: 6 },
+  whyDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: Colors.primary, marginTop: 6 },
+  whyBulletText: { flex: 1, fontSize: 14, color: Colors.text, lineHeight: 20 },
+  whyNoteCard: {
+    flexDirection: "row", alignItems: "flex-start", gap: 8, marginTop: 14,
+    backgroundColor: Colors.cardBorder, borderRadius: 10, padding: 10,
+  },
+  whyNoteText: { flex: 1, fontSize: 13, color: Colors.textSecondary, lineHeight: 18 },
+  whyLoading: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14 },
+  whyLoadingText: { fontSize: 14, color: Colors.textSecondary },
+  whyError: { fontSize: 14, color: Colors.statusRed, marginTop: 10 },
   emptyText: { fontSize: 14, color: Colors.textTertiary },
   historyRow: {
     flexDirection: "row", alignItems: "center", backgroundColor: Colors.card,

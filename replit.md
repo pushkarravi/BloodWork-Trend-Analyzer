@@ -17,6 +17,12 @@ A comprehensive mobile health tracking app for iOS that helps users track and an
 - Historical trend charts for each biomarker
 - Derived metrics engine (TG/HDL ratio, Non-HDL cholesterol, Estimated Avg Glucose)
 - Trend detection engine (improving/worsening/stable classification via linear regression)
+- Relationship graph engine (biomarker_relationships table with 8 seeded correlations)
+- System health scores engine (Cardiometabolic / Glycemic / Inflammatory category scoring)
+- Risk scoring engine (deviation × 0.5 + trend slope × 0.3 + relationship weight × 0.2, top 5 ranked)
+- AI explanation service (Gemini structured JSON output with caching, only regenerates on new session)
+- Insights tab: top 3 priority biomarkers + system scores
+- Biomarker detail: system category label + risk score + expandable "Why this matters" AI explanation
 - Phenotypic age calculation using Levine PhenoAge algorithm
 - AI-generated daily health action plans with custom notes
 - Educational content library organized by biomarker category
@@ -26,13 +32,14 @@ A comprehensive mobile health tracking app for iOS that helps users track and an
 ```
 app/
   (tabs)/
-    _layout.tsx       - Tab navigation (5 tabs: Dashboard, Timeline, Add, Plan, Learn)
+    _layout.tsx       - Tab navigation (6 tabs: Dashboard, Timeline, Add, Insights, Plan, Learn)
     index.tsx         - Dashboard screen
     timeline.tsx      - Timeline view with sorting/filtering
     add.tsx           - Add results (scan, upload, manual entry)
     plan.tsx          - AI action plan with progress tracking + custom notes
+    insights.tsx      - Insights tab with risk-ranked biomarkers + system health scores
     learn.tsx         - Educational content library
-  biomarker/[name].tsx - Biomarker detail with trend chart + trend classification badge
+  biomarker/[name].tsx - Biomarker detail with trend badge, system category, risk score, AI explanation
   session/[id].tsx     - Test session detail view
   _layout.tsx          - Root layout with Stack navigation
 

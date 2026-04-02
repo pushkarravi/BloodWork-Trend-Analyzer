@@ -6,9 +6,12 @@ import { matchCanonicalBiomarker } from "./biomarker-matcher";
 import { convertToStandardUnit } from "./unit-conversion";
 import { computeDerivedMetrics } from "./derived-metrics";
 import { calculateTrends } from "./trend-engine";
+import { computeSystemScores } from "./system-scores";
+import { computeRiskScores } from "./risk-scores";
+import { getOrCreateExplanation, getSystemCategory } from "./ai-explanation";
 import { db } from "./db";
-import { trendSnapshots } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { trendSnapshots, insightScores, systemScores, bloodTestResults } from "@shared/schema";
+import { eq, sql } from "drizzle-orm";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
@@ -99,6 +102,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       await computeDerivedMetrics(session.id);
       await calculateTrends(session.id);
+      await computeSystemScores();
+      await computeRiskScores();
 
       const allResults = await storage.getResultsBySession(session.id);
       res.status(201).json({ ...session, results: allResults });
@@ -415,6 +420,67 @@ Return ONLY valid JSON:
     } catch (error) {
       console.error("Error calculating phenotypic age:", error);
       res.status(500).json({ error: "Failed to calculate phenotypic age" });
+    }
+  });
+
+  app.get("/api/insights", async (_req: Request, res: Response) => {
+    try {
+      const ranked = await db
+        .select()
+        .from(insightScores)
+        .orderBy(insightScores.rank);
+
+      const scores = await db.select().from(systemScores);
+
+      const latestSessionRow = await db.execute(
+        sql`SELECT id FROM blood_test_sessions ORDER BY test_date DESC LIMIT 1`
+      );
+      const sessionRows = latestSessionRow.rows as { id: number }[];
+      const latestSessionId = sessionRows[0]?.id;
+
+      const enriched = await Promise.all(
+        ranked.map(async (insight) => {
+          const resultRows = latestSessionId
+            ? await db
+                .select()
+                .from(bloodTestResults)
+                .where(
+                  sql`session_id = ${latestSessionId} AND biomarker_name = ${insight.biomarkerName}`
+                )
+                .limit(1)
+            : [];
+          const result = resultRows[0];
+          return {
+            ...insight,
+            value: result?.value ?? null,
+            unit: result?.unit ?? null,
+            status: result?.status ?? null,
+            biomarkerCategory: result?.biomarkerCategory ?? null,
+            systemCategory: result ? getSystemCategory(result.biomarkerCategory) : null,
+            referenceMin: result?.referenceMin ?? null,
+            referenceMax: result?.referenceMax ?? null,
+          };
+        })
+      );
+
+      res.json({ insights: enriched, systemScores: scores });
+    } catch (error) {
+      console.error("Error fetching insights:", error);
+      res.status(500).json({ error: "Failed to fetch insights" });
+    }
+  });
+
+  app.get("/api/biomarker-explanation/:name", async (req: Request, res: Response) => {
+    try {
+      const name = decodeURIComponent(req.params.name);
+      const explanation = await getOrCreateExplanation(name);
+      if (!explanation) {
+        return res.status(404).json({ error: "No data found for this biomarker" });
+      }
+      res.json(explanation);
+    } catch (error) {
+      console.error("Error fetching explanation:", error);
+      res.status(500).json({ error: "Failed to fetch explanation" });
     }
   });
 

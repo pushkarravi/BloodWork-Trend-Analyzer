@@ -86,6 +86,40 @@ export const trendSnapshots = pgTable("trend_snapshots", {
   calculatedAt: timestamp("calculated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
+export const biomarkerRelationships = pgTable("biomarker_relationships", {
+  id: serial("id").primaryKey(),
+  sourceBiomarker: text("source_biomarker").notNull(),
+  targetBiomarker: text("target_biomarker").notNull(),
+  relationshipType: text("relationship_type").notNull(),
+  weight: real("weight").notNull().default(0.5),
+});
+
+export const systemScores = pgTable("system_scores", {
+  id: serial("id").primaryKey(),
+  category: text("category").notNull().unique(),
+  score: real("score").notNull(),
+  biomarkerCount: integer("biomarker_count").notNull().default(0),
+  calculatedAt: timestamp("calculated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const insightScores = pgTable("insight_scores", {
+  id: serial("id").primaryKey(),
+  biomarkerName: text("biomarker_name").notNull(),
+  riskScore: real("risk_score").notNull(),
+  rank: integer("rank").notNull(),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const biomarkerExplanations = pgTable("biomarker_explanations", {
+  id: serial("id").primaryKey(),
+  biomarkerName: text("biomarker_name").notNull(),
+  sessionId: integer("session_id")
+    .notNull()
+    .references(() => bloodTestSessions.id, { onDelete: "cascade" }),
+  jsonOutput: jsonb("json_output").notNull(),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
@@ -135,3 +169,7 @@ export type DerivedMetric = typeof derivedMetrics.$inferSelect;
 export type InsertDerivedMetric = z.infer<typeof insertDerivedMetricSchema>;
 export type TrendSnapshot = typeof trendSnapshots.$inferSelect;
 export type InsertTrendSnapshot = z.infer<typeof insertTrendSnapshotSchema>;
+export type BiomarkerRelationship = typeof biomarkerRelationships.$inferSelect;
+export type SystemScore = typeof systemScores.$inferSelect;
+export type InsightScore = typeof insightScores.$inferSelect;
+export type BiomarkerExplanation = typeof biomarkerExplanations.$inferSelect;
