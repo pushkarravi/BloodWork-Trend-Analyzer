@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { bloodTestSessions, bloodTestResults, trendSnapshots } from "@shared/schema";
-import { asc, sql } from "drizzle-orm";
+import { asc, eq, sql } from "drizzle-orm";
 import { computeDerivedMetrics } from "./derived-metrics";
 import { calculateTrends } from "./trend-engine";
 
@@ -28,7 +28,7 @@ async function backfill() {
   const [derivedCount] = await db
     .select({ count: sql<number>`count(*)` })
     .from(bloodTestResults)
-    .where(sql`is_derived = true`);
+    .where(eq(bloodTestResults.isDerived, true));
 
   const [trendCount] = await db
     .select({ count: sql<number>`count(*)` })
