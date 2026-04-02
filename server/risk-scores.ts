@@ -1,12 +1,17 @@
 import { db } from "./db";
-import { bloodTestResults, trendSnapshots, biomarkerRelationships, insightScores } from "@shared/schema";
-import { eq, sql } from "drizzle-orm";
+import { bloodTestResults, trendSnapshots, biomarkerRelationships, insightScores, personalBaselines } from "@shared/schema";
+import { sql } from "drizzle-orm";
 
 function absoluteDeviation(value: number, refMin: number | null, refMax: number | null): number {
   if (refMin == null && refMax == null) return 0;
   if (refMax != null && value > refMax) return value - refMax;
   if (refMin != null && value < refMin) return refMin - value;
   return 0;
+}
+
+function baselineDeviation(value: number, baseline: { baselineValue: number; stdDeviation: number } | undefined): number {
+  if (!baseline || baseline.stdDeviation === 0) return 0;
+  return Math.min(Math.abs(value - baseline.baselineValue) / (baseline.stdDeviation * 3), 1);
 }
 
 export async function computeRiskScores(): Promise<void> {
@@ -27,8 +32,23 @@ export async function computeRiskScores(): Promise<void> {
     const trendMap = new Map(trends.map((t) => [t.biomarkerName, t]));
 
     const relationships = await db.select().from(biomarkerRelationships);
+    const baselines = await db.select().from(personalBaselines);
+    const baselineMap = new Map(baselines.map((b) => [b.biomarkerName, b]));
 
-    const scored: { biomarkerName: string; riskScore: number }[] = [];
+    const countRows = await db.execute(
+      sql`SELECT biomarker_name, COUNT(*) as cnt
+          FROM blood_test_results
+          WHERE is_derived = false
+          GROUP BY biomarker_name`
+    );
+    const countMap = new Map(
+      (countRows.rows as { biomarker_name: string; cnt: string }[]).map((r) => [
+        r.biomarker_name,
+        parseInt(r.cnt),
+      ])
+    );
+
+    const scored: { biomarkerName: string; riskScore: number; confidenceScore: number }[] = [];
 
     for (const result of results) {
       const dev = absoluteDeviation(result.value, result.referenceMin, result.referenceMax);
@@ -45,10 +65,39 @@ export async function computeRiskScores(): Promise<void> {
         ? relWeights.reduce((a, b) => a + b, 0) / relWeights.length
         : 0;
 
-      const riskScore =
-        normalizedDev * 0.5 + slope * 0.3 + relAvg * 0.2;
+      const baseDev = baselineDeviation(
+        result.normalizedValue ?? result.value,
+        baselineMap.get(result.biomarkerName)
+      );
 
-      scored.push({ biomarkerName: result.biomarkerName, riskScore });
+      const riskScore =
+        normalizedDev * 0.4 +
+        slope * 0.24 +
+        relAvg * 0.16 +
+        baseDev * 0.2;
+
+      const numDataPoints = countMap.get(result.biomarkerName) ?? 1;
+      const numDataPointsWeight = Math.min(numDataPoints / 5, 1);
+
+      const trendConsistency =
+        !trend ? 0.5
+        : trend.trendClassification === "stable" ? 1.0
+        : 0.7;
+
+      const hasRefRange = result.referenceMin != null && result.referenceMax != null;
+      const hasOneRef = result.referenceMin != null || result.referenceMax != null;
+      const dataCompleteness = hasRefRange ? 1.0 : hasOneRef ? 0.5 : 0;
+
+      const confidenceScore =
+        numDataPointsWeight * 0.4 +
+        trendConsistency * 0.3 +
+        dataCompleteness * 0.3;
+
+      scored.push({
+        biomarkerName: result.biomarkerName,
+        riskScore: Math.round(riskScore * 1000) / 1000,
+        confidenceScore: Math.round(confidenceScore * 1000) / 1000,
+      });
     }
 
     scored.sort((a, b) => b.riskScore - a.riskScore);
@@ -61,7 +110,8 @@ export async function computeRiskScores(): Promise<void> {
     await db.insert(insightScores).values(
       top5.map((s, idx) => ({
         biomarkerName: s.biomarkerName,
-        riskScore: Math.round(s.riskScore * 1000) / 1000,
+        riskScore: s.riskScore,
+        confidenceScore: s.confidenceScore,
         rank: idx + 1,
       }))
     );

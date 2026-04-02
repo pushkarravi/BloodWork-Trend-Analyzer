@@ -61,6 +61,8 @@ export const bloodTestResults = pgTable("blood_test_results", {
     () => canonicalBiomarkers.id,
   ),
   isDerived: boolean("is_derived").notNull().default(false),
+  outlierFlag: boolean("outlier_flag").notNull().default(false),
+  outlierConfirmed: boolean("outlier_confirmed").notNull().default(false),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
@@ -107,7 +109,17 @@ export const insightScores = pgTable("insight_scores", {
   biomarkerName: text("biomarker_name").notNull(),
   riskScore: real("risk_score").notNull(),
   rank: integer("rank").notNull(),
+  confidenceScore: real("confidence_score").notNull().default(0),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const personalBaselines = pgTable("personal_baselines", {
+  id: serial("id").primaryKey(),
+  biomarkerName: text("biomarker_name").notNull().unique(),
+  baselineValue: real("baseline_value").notNull(),
+  stdDeviation: real("std_deviation").notNull().default(0),
+  numSamples: integer("num_samples").notNull().default(0),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
 export const biomarkerExplanations = pgTable("biomarker_explanations", {
@@ -173,3 +185,4 @@ export type BiomarkerRelationship = typeof biomarkerRelationships.$inferSelect;
 export type SystemScore = typeof systemScores.$inferSelect;
 export type InsightScore = typeof insightScores.$inferSelect;
 export type BiomarkerExplanation = typeof biomarkerExplanations.$inferSelect;
+export type PersonalBaseline = typeof personalBaselines.$inferSelect;

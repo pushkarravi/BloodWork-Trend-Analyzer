@@ -20,6 +20,7 @@ type InsightItem = {
   biomarkerName: string;
   riskScore: number;
   rank: number;
+  confidenceScore: number;
   value: number | null;
   unit: string | null;
   status: string | null;
@@ -28,6 +29,12 @@ type InsightItem = {
   referenceMin: number | null;
   referenceMax: number | null;
 };
+
+function confidenceLevel(score: number): { label: string; color: string } {
+  if (score >= 0.7) return { label: "High Confidence", color: Colors.statusGreen };
+  if (score >= 0.4) return { label: "Medium Confidence", color: "#FFA726" };
+  return { label: "Low Confidence", color: Colors.textTertiary };
+}
 
 type SystemScore = {
   id: number;
@@ -221,7 +228,17 @@ export default function InsightsScreen() {
                 </View>
 
                 <RiskBar score={item.riskScore} />
-                <Text style={styles.riskLabel}>Risk score: {item.riskScore.toFixed(3)}</Text>
+                <View style={styles.riskFooter}>
+                  <Text style={styles.riskLabel}>Risk score: {item.riskScore.toFixed(3)}</Text>
+                  {item.confidenceScore != null && (() => {
+                    const conf = confidenceLevel(item.confidenceScore);
+                    return (
+                      <View style={[styles.confidencePill, { backgroundColor: conf.color + "18" }]}>
+                        <Text style={[styles.confidenceText, { color: conf.color }]}>{conf.label}</Text>
+                      </View>
+                    );
+                  })()}
+                </View>
               </Pressable>
             );
           })
@@ -277,7 +294,10 @@ const styles = StyleSheet.create({
   trendPillText: { fontSize: 12, fontWeight: "600" as const },
   riskBarTrack: { height: 4, backgroundColor: Colors.cardBorder, borderRadius: 2, overflow: "hidden", marginBottom: 4 },
   riskBarFill: { height: "100%", borderRadius: 2 },
+  riskFooter: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginTop: 2 },
   riskLabel: { fontSize: 11, color: Colors.textTertiary },
+  confidencePill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10 },
+  confidenceText: { fontSize: 11, fontWeight: "600" as const },
   emptyCard: {
     backgroundColor: Colors.card, borderRadius: 16, padding: 28, alignItems: "center",
     borderWidth: 1, borderColor: Colors.cardBorder,

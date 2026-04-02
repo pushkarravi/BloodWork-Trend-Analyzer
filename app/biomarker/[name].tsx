@@ -7,9 +7,11 @@ import {
   ActivityIndicator,
   Pressable,
   Platform,
+  Alert,
 } from "react-native";
 import { useLocalSearchParams } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { apiRequest } from "@/lib/query-client";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
@@ -68,6 +70,18 @@ export default function BiomarkerDetailScreen() {
   });
 
   const biomarkerRef = getBiomarkerByName(name || "");
+  const queryClient = useQueryClient();
+
+  const confirmOutlierMutation = useMutation({
+    mutationFn: (resultId: number) =>
+      apiRequest("PATCH", `/api/results/${resultId}/confirm-outlier`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/results/biomarker", name] });
+    },
+    onError: () => {
+      Alert.alert("Error", "Could not confirm this reading. Please try again.");
+    },
+  });
 
   if (isLoading) {
     return (
@@ -252,24 +266,39 @@ export default function BiomarkerDetailScreen() {
           <Text style={styles.emptyText}>No records found</Text>
         ) : (
           [...sortedResults].reverse().map((r, i) => (
-            <View key={r.id || i} style={styles.historyRow}>
-              <View style={[styles.historyDot, { backgroundColor: getStatusColor(r.status) }]} />
-              <View style={styles.historyInfo}>
-                <Text style={styles.historyDate}>
-                  {new Date(r.testDate).toLocaleDateString("en-US", {
-                    month: "long",
-                    day: "numeric",
-                    year: "numeric",
-                  })}
-                </Text>
+            <View key={r.id || i}>
+              <View style={styles.historyRow}>
+                <View style={[styles.historyDot, { backgroundColor: getStatusColor(r.status) }]} />
+                <View style={styles.historyInfo}>
+                  <Text style={styles.historyDate}>
+                    {new Date(r.testDate).toLocaleDateString("en-US", {
+                      month: "long",
+                      day: "numeric",
+                      year: "numeric",
+                    })}
+                  </Text>
+                </View>
+                <View style={styles.historyValueContainer}>
+                  <Text style={[styles.historyValue, { color: getStatusColor(r.status) }]}>
+                    {r.value % 1 === 0 ? r.value : r.value.toFixed(1)}
+                  </Text>
+                  <Text style={styles.historyUnit}>{r.unit}</Text>
+                </View>
+                <StatusBadge status={r.status} size="small" />
               </View>
-              <View style={styles.historyValueContainer}>
-                <Text style={[styles.historyValue, { color: getStatusColor(r.status) }]}>
-                  {r.value % 1 === 0 ? r.value : r.value.toFixed(1)}
-                </Text>
-                <Text style={styles.historyUnit}>{r.unit}</Text>
-              </View>
-              <StatusBadge status={r.status} size="small" />
+              {r.outlierFlag && (
+                <View style={styles.outlierRow}>
+                  <Ionicons name="warning-outline" size={14} color="#FFA726" />
+                  <Text style={styles.outlierText}>Possible anomaly — unusually different from your baseline</Text>
+                  <Pressable
+                    onPress={() => confirmOutlierMutation.mutate(r.id)}
+                    style={styles.confirmButton}
+                    disabled={confirmOutlierMutation.isPending}
+                  >
+                    <Text style={styles.confirmButtonText}>Confirm</Text>
+                  </Pressable>
+                </View>
+              )}
             </View>
           ))
         )}
@@ -298,6 +327,17 @@ const styles = StyleSheet.create({
   legendRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
   legendDot: { width: 16, height: 10, borderRadius: 3 },
   legendText: { fontSize: 12, color: Colors.textTertiary },
+  outlierRow: {
+    flexDirection: "row", alignItems: "center", gap: 6,
+    backgroundColor: "#FFF8E1", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8,
+    marginTop: 4, marginBottom: 4,
+  },
+  outlierText: { flex: 1, fontSize: 12, color: "#E65100", lineHeight: 16 },
+  confirmButton: {
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8,
+    backgroundColor: "#FFA726",
+  },
+  confirmButtonText: { fontSize: 12, fontWeight: "600" as const, color: "#fff" },
   metaRow: { flexDirection: "row", gap: 8, marginTop: 10, flexWrap: "wrap" as const, justifyContent: "center" },
   categoryPill: {
     paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10,

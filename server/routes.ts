@@ -8,6 +8,7 @@ import { computeDerivedMetrics } from "./derived-metrics";
 import { calculateTrends } from "./trend-engine";
 import { computeSystemScores } from "./system-scores";
 import { computeRiskScores } from "./risk-scores";
+import { computeBaselines, detectOutliers } from "./baselines";
 import { getOrCreateExplanation, getSystemCategory } from "./ai-explanation";
 import { db } from "./db";
 import { trendSnapshots, insightScores, systemScores, bloodTestResults } from "@shared/schema";
@@ -102,6 +103,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       await computeDerivedMetrics(session.id);
       await calculateTrends(session.id);
+      await computeBaselines();
+      await detectOutliers(session.id);
       await computeSystemScores();
       await computeRiskScores();
 
@@ -467,6 +470,21 @@ Return ONLY valid JSON:
     } catch (error) {
       console.error("Error fetching insights:", error);
       res.status(500).json({ error: "Failed to fetch insights" });
+    }
+  });
+
+  app.patch("/api/results/:id/confirm-outlier", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      if (isNaN(id)) return res.status(400).json({ error: "Invalid result id" });
+      await db
+        .update(bloodTestResults)
+        .set({ outlierConfirmed: true, outlierFlag: false })
+        .where(eq(bloodTestResults.id, id));
+      res.json({ success: true });
+    } catch (error) {
+      console.error("Error confirming outlier:", error);
+      res.status(500).json({ error: "Failed to confirm outlier" });
     }
   });
 
