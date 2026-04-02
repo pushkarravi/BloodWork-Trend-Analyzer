@@ -155,7 +155,17 @@ export async function detectChangeEvents(sessionId: number): Promise<void> {
     }
 
     if (events.length > 0) {
-      await db.insert(changeEvents).values(events);
+      const existing = await db
+        .select({ biomarkerName: changeEvents.biomarkerName, eventType: changeEvents.eventType })
+        .from(changeEvents)
+        .where(eq(changeEvents.sessionId, sessionId));
+
+      const existingKeys = new Set(existing.map((e) => `${e.biomarkerName}:${e.eventType}`));
+      const newEvents = events.filter((e) => !existingKeys.has(`${e.biomarkerName}:${e.eventType}`));
+
+      if (newEvents.length > 0) {
+        await db.insert(changeEvents).values(newEvents);
+      }
     }
   } catch (error) {
     console.error("Error detecting change events:", error);
