@@ -1,0 +1,321 @@
+Below are the highest ROI next moves, structured like a PM decision doc.
+
+1. Signal Quality Upgrades (Make Insights Smarter, Not More)
+1.1 Personalized Baselines (High Impact)
+
+Problem
+Right now everything is judged against population reference ranges.
+
+Gap
+For many biomarkers, your personal baseline matters more than the lab range.
+
+What to Build
+
+Detect “stable baseline window” (first 2–3 sessions)
+Compare future values against:
+Lab reference range
+Personal baseline deviation
+
+Replit Prompt
+
+Add personal_baselines table:
+
+user_id
+biomarker_id
+baseline_value
+std_deviation
+num_samples
+
+Create computeBaseline(user_id, biomarker_id):
+- Use first 3 sessions (or rolling stable period)
+- Store mean + std deviation
+
+Update risk scoring:
+- Add baseline deviation weight (0.2)
+- If deviation from baseline > deviation from lab range → prioritize
+
+Why it matters
+This makes VitalTrack feel deeply personal vs generic.
+
+1.2 Outlier Detection (Trust Multiplier)
+
+Problem
+AI extraction errors or lab anomalies can corrupt trends.
+
+What to Build
+
+Detect sudden spikes/drops beyond statistical expectation
+
+Replit Prompt
+
+Add outlier_flag to blood_test_results.
+
+Logic:
+- If value deviates > 2.5 std dev from prior values → flag
+- Exclude from trend calculation unless user confirms
+
+Frontend:
+- Show “Possible anomaly” badge with confirm button
+1.3 Confidence Scoring (Critical for AI Trust)
+
+Problem
+All insights look equally certain.
+
+What to Build
+Attach confidence to every insight.
+
+Inputs
+
+of data points
+consistency of trend
+completeness of required biomarkers
+
+Replit Prompt
+
+Add confidence_score (0–1) to insight_scores.
+
+Formula:
+confidence =
+  (num_data_points_weight * 0.4)
++ (trend_consistency * 0.3)
++ (data_completeness * 0.3)
+
+Expose in UI as:
+
+High / Medium / Low confidence
+2. Insight Experience (Make It Feel “Wow”)
+2.1 “Change Detection” Feed
+
+Problem
+Users don’t return unless something changes.
+
+What to Build
+A feed of meaningful changes.
+
+Examples
+
+“Triglycerides improved 18% since last test”
+“HbA1c crossed into optimal range”
+
+Replit Prompt
+
+Create change_events table:
+
+user_id
+biomarker_id
+event_type
+description
+created_at
+
+Trigger on session save:
+- Compare last vs previous session
+- Log events for:
+   threshold crossing
+   >10% change
+   trend reversal
+
+New UI: lightweight “Updates” section on Dashboard.
+
+2.2 Multi-Biomarker Overlay Chart (Power Feature)
+
+Problem
+Users can’t see relationships visually.
+
+What to Build
+
+Overlay 2–3 biomarkers on same chart
+
+Use cases
+
+TG vs HDL
+Glucose vs HbA1c
+
+Replit Prompt
+
+Update chart component:
+- Allow multiple biomarker series
+- Normalize values to % scale for comparison
+- Add toggle selector
+2.3 “Health Story” Summary (Differentiator)
+
+This is your signature feature.
+
+Instead of raw insights → give narrative.
+
+Example Output
+
+“Your cardiometabolic health is improving, driven by better triglyceride control, though LDL remains elevated.”
+
+Replit Prompt
+
+Create generateHealthStory(user_id):
+
+Input:
+- top 3 insights
+- system scores
+- trend summaries
+
+Output:
+- 2–3 sentence narrative (Gemini)
+- Strict tone: observational, non-medical
+
+Cache per session
+
+Place at top of Dashboard.
+
+3. Retention Engine (Make Users Come Back)
+3.1 Smart Reminders
+
+Problem
+Users forget to upload labs.
+
+What to Build
+
+“It’s been 90 days since your last test”
+“You typically test every 6 months”
+
+Replit Prompt
+
+Add reminder_rules:
+
+user_id
+biomarker_frequency_pattern
+
+Detect:
+- average gap between sessions
+- trigger push notification at +20% delay
+3.2 Goal Tracking Layer (Simple but Powerful)
+
+Problem
+No sense of progress.
+
+What to Build
+User-defined goals:
+
+“Reduce LDL below 100”
+“Bring HbA1c to 5.5”
+
+Replit Prompt
+
+Create goals table:
+
+user_id
+biomarker_id
+target_value
+direction (increase/decrease)
+
+Show progress % toward goal
+Integrate into Insights tab
+4. Data Expansion (Unlock Next Level Insights)
+4.1 HealthKit Integration (iOS Launch Critical)
+
+Why
+Labs alone = incomplete picture.
+
+Add
+
+Weight
+Resting HR
+Sleep
+Activity
+
+Impact
+You unlock:
+
+Correlation insights
+Behavior → biomarker mapping
+4.2 Lifestyle Tagging (Lightweight)
+
+What to Build
+Let users tag sessions:
+
+“Started keto”
+“High stress period”
+“New medication”
+
+Replit Prompt
+
+Add session_tags:
+
+session_id
+tag (text)
+
+Display tags on timeline + charts
+
+This becomes extremely valuable later.
+
+5. Trust, Safety, and Compliance (Non-Negotiable)
+5.1 AI Guardrails v2
+
+Tighten further:
+
+Replit Prompt
+
+Update Gemini prompt:
+
+- Prohibit:
+   supplements
+   dosage
+   diagnosis
+   treatment language
+
+- Enforce:
+   “associated with”, “may indicate”
+5.2 Audit Trail (Future-Proofing)
+
+Why
+If this scales, you’ll need traceability.
+
+Replit Prompt
+
+Create audit_logs:
+
+user_id
+action_type
+entity
+timestamp
+metadata (jsonb)
+
+Track:
+
+AI outputs
+edits
+deletions
+6. Performance & Architecture (Before iOS Scale)
+6.1 Precompute Everything
+
+You’ve built multiple engines → now optimize.
+
+Replit Prompt
+
+Ensure all engines run async via queue:
+
+- derived metrics
+- trends
+- system scores
+- risk scores
+- health story
+
+Store results in DB.
+Frontend only reads.
+6.2 Cold Start Optimization
+Cache:
+biomarker metadata
+system categories
+Lazy load explanations
+7. Monetization Hooks (Add Now, Turn On Later)
+7.1 Soft Paywall
+
+Gate:
+
+Unlimited history
+Advanced insights
+Health story
+
+Replit Prompt
+
+Add subscription_status to users.
+
+Limit:
+- max 3 sessions for free users
+- disable advanced insights if free
