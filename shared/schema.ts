@@ -167,7 +167,7 @@ export const goals = pgTable("goals", {
   id: serial("id").primaryKey(),
   biomarkerName: text("biomarker_name").notNull(),
   targetValue: real("target_value").notNull(),
-  direction: text("direction").notNull(),
+  direction: text("direction").$type<"increase" | "decrease">().notNull(),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 

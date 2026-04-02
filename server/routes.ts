@@ -617,8 +617,9 @@ Return ONLY valid JSON:
 
   app.delete("/api/sessions/:id/tags/:tagId", async (req: Request, res: Response) => {
     try {
+      const sessionId = parseInt(req.params.id);
       const tagId = parseInt(req.params.tagId);
-      await db.delete(sessionTags).where(eq(sessionTags.id, tagId));
+      await db.delete(sessionTags).where(and(eq(sessionTags.id, tagId), eq(sessionTags.sessionId, sessionId)));
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to delete tag" });
@@ -640,7 +641,10 @@ Return ONLY valid JSON:
       if (!biomarkerName || targetValue == null || !direction) {
         return res.status(400).json({ error: "biomarkerName, targetValue, and direction are required" });
       }
-      const [created] = await db.insert(goals).values({ biomarkerName, targetValue: parseFloat(targetValue), direction }).returning();
+      if (direction !== "increase" && direction !== "decrease") {
+        return res.status(400).json({ error: "direction must be 'increase' or 'decrease'" });
+      }
+      const [created] = await db.insert(goals).values({ biomarkerName, targetValue: parseFloat(targetValue), direction: direction as "increase" | "decrease" }).returning();
       res.status(201).json(created);
     } catch (error) {
       res.status(500).json({ error: "Failed to create goal" });

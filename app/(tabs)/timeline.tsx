@@ -39,7 +39,7 @@ export default function TimelineScreen() {
       const key = new Date(s.testDate).toLocaleDateString("en-US", {
         month: "long", day: "numeric", year: "numeric",
       });
-      map[key] = s.tags;
+      map[key] = [...(map[key] ?? []), ...s.tags];
     }
     return map;
   }, [sessions]);
