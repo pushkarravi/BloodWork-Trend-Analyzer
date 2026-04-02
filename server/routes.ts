@@ -268,7 +268,7 @@ Return ONLY valid JSON in this exact format:
         (r: any) => r.status === "high" || r.status === "low" || r.status === "critical",
       );
 
-      const prompt = `You are a health advisor AI. Based on these blood work results, create a personalized daily action plan.
+      const prompt = `You are a health education assistant providing observational lifestyle guidance based on blood test patterns. Based on these results, create a personalized daily action plan.
 
 Blood work results that need attention:
 ${JSON.stringify(outOfRange, null, 2)}
@@ -276,12 +276,21 @@ ${JSON.stringify(outOfRange, null, 2)}
 All results:
 ${JSON.stringify(results.slice(0, 30), null, 2)}
 
-Create a practical daily action plan with 5-8 specific, actionable recommendations. Each recommendation should include:
+Create 5-8 practical daily lifestyle recommendations. Each recommendation should include:
 - A brief title (3-5 words)
-- A specific action description (1-2 sentences)
-- The category: "nutrition", "exercise", "supplement", "lifestyle", "medical"
+- A specific observational description (1-2 sentences) using language like "may support", "is often associated with", "could help"
+- The category: "nutrition", "exercise", "sleep", "lifestyle", "stress"
 - Priority: "high", "medium", "low"
 - Which biomarker(s) it addresses
+
+STRICT RULES — you MUST follow these without exception:
+1. Never recommend supplements, vitamins, or specific nutritional products
+2. Never provide dosage, dose, or treatment recommendations of any kind
+3. Never use the words "diagnose", "diagnosis", "treat", "treatment", "medication", "prescription", "supplement"
+4. Never say "you should take", "recommended dose", "take X mg", or similar directive language
+5. Use phrases like "may support", "is often associated with", "could help", "may be linked to"
+6. Keep language observational and educational — describe lifestyle habits, not treatments
+7. Do not reference specific medical conditions as diagnoses — only as educational patterns
 
 Return ONLY valid JSON array:
 [

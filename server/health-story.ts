@@ -91,12 +91,31 @@ Respond ONLY with the narrative text. No JSON, no lists, no headers — just 2-3
       contents: prompt,
     });
 
-    const narrative = (response.text ?? "").trim();
+    const raw = (response.text ?? "").trim();
 
-    if (!narrative || narrative.length < 20) {
-      console.error("Gemini returned empty health story");
+    // Validate: must be plain narrative text, not JSON/list/empty
+    if (!raw || raw.length < 50) {
+      console.error("Health story too short or empty:", raw.length);
       return null;
     }
+    if (raw.startsWith("{") || raw.startsWith("[")) {
+      console.error("Health story returned unexpected JSON shape — rejecting");
+      return null;
+    }
+    if (raw.startsWith("-") || raw.startsWith("*") || raw.startsWith("#")) {
+      console.error("Health story returned list/markdown format — rejecting");
+      return null;
+    }
+    if (!raw.includes(".")) {
+      console.error("Health story contains no complete sentences — rejecting");
+      return null;
+    }
+
+    // Strip any accidental markdown fences
+    const narrative = raw
+      .replace(/^```[a-z]*\n?/i, "")
+      .replace(/\n?```$/i, "")
+      .trim();
 
     await db.insert(healthStories).values({
       sessionId,

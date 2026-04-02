@@ -101,25 +101,28 @@ export async function detectChangeEvents(sessionId: number): Promise<void> {
       }
 
       const trend = trendMap.get(curr.biomarkerName);
-      if (trend && absChange >= 5) {
-        const prevTrend = pct(
-          prev.value,
-          (prev.value + curr.value) / 2
-        );
-        const wasImproving = prevTrend < 0;
-        const nowWorsening = change > 5;
-        const wasWorsening = prevTrend > 0;
-        const nowImproving = change < -5;
-        if ((wasImproving && nowWorsening) || (wasWorsening && nowImproving)) {
+      if (trend && absChange >= 5 && trend.slope !== 0) {
+        // Use the stored slope (computed from all prior sessions) to determine
+        // the established trend direction, then compare against this session's
+        // actual delta to detect a genuine reversal.
+        const priorTrendUp = trend.slope > 0;   // was trending upward
+        const priorTrendDown = trend.slope < 0; // was trending downward
+        const nowMovingDown = change < -5;
+        const nowMovingUp = change > 5;
+
+        const isReversal = (priorTrendUp && nowMovingDown) || (priorTrendDown && nowMovingUp);
+
+        if (isReversal) {
           const existingEvent = events.find(
             (e) => e.biomarkerName === curr.biomarkerName
           );
           if (!existingEvent) {
+            const dirLabel = nowMovingDown ? "declined" : "rose";
             events.push({
               sessionId,
               biomarkerName: curr.biomarkerName,
               eventType: "trend_reversal",
-              description: `${curr.biomarkerName} trend reversed (${fmt(prev.value)} → ${fmt(curr.value)} ${unit})`,
+              description: `${curr.biomarkerName} trend reversed — previously ${priorTrendUp ? "rising" : "falling"}, now ${dirLabel} ${absChange}% (${fmt(prev.value)} → ${fmt(curr.value)} ${unit})`,
               magnitude: change,
             });
           }
