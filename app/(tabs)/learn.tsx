@@ -62,7 +62,6 @@ export default function LearnScreen() {
           paddingTop: insets.top + webTopInset + 16,
           paddingBottom: Platform.OS === "web" ? 34 + 84 : 100,
         }}
-        contentInsetAdjustmentBehavior="automatic"
       >
         <View style={styles.header}>
           <Pressable onPress={() => { setSelectedBiomarker(null); setBiomarkerInfo(null); }}>
@@ -147,7 +146,6 @@ export default function LearnScreen() {
           paddingTop: insets.top + webTopInset + 16,
           paddingBottom: Platform.OS === "web" ? 34 + 84 : 100,
         }}
-        contentInsetAdjustmentBehavior="automatic"
       >
         <View style={styles.header}>
           <Pressable onPress={() => setSelectedCategory(null)}>
@@ -190,7 +188,6 @@ export default function LearnScreen() {
         paddingTop: insets.top + webTopInset + 16,
         paddingBottom: Platform.OS === "web" ? 34 + 84 : 100,
       }}
-      contentInsetAdjustmentBehavior="automatic"
     >
       <View style={styles.header}>
         <Text style={styles.title}>Learn</Text>

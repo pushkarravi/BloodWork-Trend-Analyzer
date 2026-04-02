@@ -107,7 +107,6 @@ export default function PlanScreen() {
         paddingTop: insets.top + webTopInset + 16,
         paddingBottom: Platform.OS === "web" ? 34 + 84 : 100,
       }}
-      contentInsetAdjustmentBehavior="automatic"
     >
       <View style={styles.header}>
         <Text style={styles.title}>Action Plan</Text>
