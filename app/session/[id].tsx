@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import {
   StyleSheet,
   Text,
@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  TextInput,
 } from "react-native";
 import { useLocalSearchParams, router } from "expo-router";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -21,10 +22,39 @@ import { apiRequest, queryClient } from "@/lib/query-client";
 export default function SessionDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const insets = useSafeAreaInsets();
+  const [newTag, setNewTag] = useState("");
 
   const { data: session, isLoading, isError, refetch } = useQuery<any>({
     queryKey: ["/api/sessions", id],
     enabled: !!id,
+  });
+
+  const { data: tags = [] } = useQuery<any[]>({
+    queryKey: ["/api/sessions", id, "tags"],
+    enabled: !!id,
+  });
+
+  const addTagMutation = useMutation({
+    mutationFn: async (tag: string) => {
+      await apiRequest("POST", `/api/sessions/${id}/tags`, { tag });
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/sessions", id, "tags"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/sessions"] });
+      setNewTag("");
+      if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    },
+  });
+
+  const removeTagMutation = useMutation({
+    mutationFn: async (tagId: number) => {
+      await apiRequest("DELETE", `/api/sessions/${id}/tags/${tagId}`);
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/sessions", id, "tags"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/sessions"] });
+      if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    },
   });
 
   const deleteMutation = useMutation({
@@ -48,6 +78,16 @@ export default function SessionDetailScreen() {
         { text: "Delete", style: "destructive", onPress: () => deleteMutation.mutate() },
       ],
     );
+  };
+
+  const handleAddTag = () => {
+    const trimmed = newTag.trim().toLowerCase().replace(/\s+/g, "-");
+    if (!trimmed) return;
+    if (tags.some((t: any) => t.tag === trimmed)) {
+      setNewTag("");
+      return;
+    }
+    addTagMutation.mutate(trimmed);
   };
 
   if (isLoading) {
@@ -129,6 +169,46 @@ export default function SessionDetailScreen() {
         </View>
       </View>
 
+      <View style={styles.tagsSection}>
+        <Text style={styles.tagsSectionTitle}>Tags</Text>
+        <View style={styles.tagsRow}>
+          {tags.map((t: any) => (
+            <View key={t.id} style={styles.tagChip}>
+              <Text style={styles.tagChipText}>{t.tag}</Text>
+              <Pressable
+                onPress={() => removeTagMutation.mutate(t.id)}
+                hitSlop={8}
+                disabled={removeTagMutation.isPending}
+              >
+                <Feather name="x" size={12} color={Colors.primary} />
+              </Pressable>
+            </View>
+          ))}
+          {tags.length === 0 && (
+            <Text style={styles.tagsEmpty}>No tags yet. Add one below.</Text>
+          )}
+        </View>
+        <View style={styles.tagInputRow}>
+          <TextInput
+            style={styles.tagInput}
+            value={newTag}
+            onChangeText={setNewTag}
+            placeholder="fasting, morning, annual..."
+            placeholderTextColor={Colors.textTertiary}
+            autoCapitalize="none"
+            returnKeyType="done"
+            onSubmitEditing={handleAddTag}
+          />
+          <Pressable
+            style={[styles.tagAddBtn, (!newTag.trim() || addTagMutation.isPending) && { opacity: 0.5 }]}
+            onPress={handleAddTag}
+            disabled={!newTag.trim() || addTagMutation.isPending}
+          >
+            <Feather name="plus" size={16} color={Colors.textInverse} />
+          </Pressable>
+        </View>
+      </View>
+
       {Object.entries(grouped).map(([category, items]) => (
         <View key={category} style={styles.categorySection}>
           <Text style={styles.categoryTitle}>{category}</Text>
@@ -189,6 +269,30 @@ const styles = StyleSheet.create({
   statusCard: { flex: 1, borderRadius: 14, padding: 14, alignItems: "center" },
   statusNumber: { fontSize: 24, fontWeight: "700" as const },
   statusLabel: { fontSize: 11, fontWeight: "600" as const, marginTop: 2 },
+  tagsSection: {
+    marginHorizontal: 20, marginBottom: 20,
+    backgroundColor: Colors.card, borderRadius: 16, padding: 16,
+    borderWidth: 1, borderColor: Colors.cardBorder,
+  },
+  tagsSectionTitle: { fontSize: 14, fontWeight: "700" as const, color: Colors.textSecondary, marginBottom: 10, textTransform: "uppercase" as const, letterSpacing: 0.4 },
+  tagsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 12 },
+  tagChip: {
+    flexDirection: "row", alignItems: "center", gap: 6,
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16,
+    backgroundColor: Colors.secondary, borderWidth: 1, borderColor: Colors.primary + "33",
+  },
+  tagChipText: { fontSize: 12, fontWeight: "600" as const, color: Colors.primary },
+  tagsEmpty: { fontSize: 13, color: Colors.textTertiary, fontStyle: "italic" as const },
+  tagInputRow: { flexDirection: "row", gap: 8, alignItems: "center" },
+  tagInput: {
+    flex: 1, backgroundColor: Colors.surfaceElevated, borderRadius: 12,
+    paddingHorizontal: 12, paddingVertical: 9, fontSize: 14, color: Colors.text,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  tagAddBtn: {
+    width: 38, height: 38, borderRadius: 12,
+    backgroundColor: Colors.primary, alignItems: "center", justifyContent: "center",
+  },
   categorySection: { paddingHorizontal: 20, marginBottom: 20 },
   categoryTitle: { fontSize: 16, fontWeight: "700" as const, color: Colors.textSecondary, marginBottom: 10 },
   resultRow: {

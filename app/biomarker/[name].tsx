@@ -81,6 +81,18 @@ export default function BiomarkerDetailScreen() {
   const [compareSearch, setCompareSearch] = useState("");
 
   const { data: allResults = [] } = useQuery<any[]>({ queryKey: ["/api/results"] });
+  const { data: sessions = [] } = useQuery<any[]>({ queryKey: ["/api/sessions"] });
+
+  const tagsByDate = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    for (const s of sessions) {
+      if (s.tags?.length) {
+        const key = s.testDate as string;
+        map[key] = s.tags;
+      }
+    }
+    return map;
+  }, [sessions]);
 
   const availableBiomarkers = useMemo(() => {
     const seen = new Set<string>();
@@ -344,6 +356,7 @@ export default function BiomarkerDetailScreen() {
           referenceMax={latest?.referenceMax ?? biomarkerRef?.referenceMax}
           unit={latest?.unit || biomarkerRef?.unit}
           overlaySeries={overlaySeries}
+          tagsByDate={!overlaySeries ? tagsByDate : undefined}
         />
         {!overlaySeries && (latest?.referenceMin != null || latest?.referenceMax != null) && (
           <View style={styles.legendRow}>

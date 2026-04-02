@@ -93,7 +93,7 @@ function RiskBar({ score }: { score: number }) {
   const color = score >= 1 ? Colors.statusRed : score >= 0.4 ? "#FFA726" : Colors.statusGreen;
   return (
     <View style={styles.riskBarTrack}>
-      <View style={[styles.riskBarFill, { width: `${pct}%` as any, backgroundColor: color }]} />
+      <View style={[styles.riskBarFill, { width: `${Math.round(pct)}%` as `${number}%`, backgroundColor: color }]} />
     </View>
   );
 }
@@ -166,7 +166,7 @@ export default function InsightsScreen() {
       return Math.min((current / goal.targetValue) * 100, 100);
     }
     if (current <= goal.targetValue) return 100;
-    return Math.max(0, 100 - ((current - goal.targetValue) / goal.targetValue) * 100);
+    return Math.min((goal.targetValue / current) * 100, 100);
   };
 
   const topInWeb = Platform.OS === "web" ? insets.top + 67 : insets.top + 16;
@@ -228,7 +228,7 @@ export default function InsightsScreen() {
                   style={[
                     styles.systemBarFill,
                     {
-                      width: `${systemScoreBarWidth(s.score)}%` as any,
+                      width: `${Math.round(systemScoreBarWidth(s.score))}%` as `${number}%`,
                       backgroundColor: systemScoreColor(s.score),
                     },
                   ]}
@@ -360,7 +360,7 @@ export default function InsightsScreen() {
                   </View>
                 </View>
                 <View style={styles.goalBarTrack}>
-                  <View style={[styles.goalBarFill, { width: `${pct}%` as any, backgroundColor: barColor }]} />
+                  <View style={[styles.goalBarFill, { width: `${Math.round(pct)}%` as `${number}%`, backgroundColor: barColor }]} />
                 </View>
                 <Text style={styles.goalPct}>{Math.round(pct)}% to goal</Text>
               </View>

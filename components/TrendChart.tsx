@@ -23,6 +23,7 @@ interface TrendChartProps {
   unit?: string;
   height?: number;
   overlaySeries?: OverlaySeries[];
+  tagsByDate?: Record<string, string[]>;
 }
 
 const SERIES_COLORS = [Colors.primary, "#1565C0", "#7B1FA2"];
@@ -68,6 +69,7 @@ export function TrendChart({
   unit = "",
   height = 200,
   overlaySeries,
+  tagsByDate = {},
 }: TrendChartProps) {
   const isOverlay = overlaySeries && overlaySeries.length >= 2;
 
@@ -329,6 +331,44 @@ export function TrendChart({
             );
           }
           return null;
+        })}
+
+        {data.map((d, i) => {
+          const tags = tagsByDate[d.date];
+          if (!tags || tags.length === 0) return null;
+          const cx = xScale(i);
+          const cy = yScale(d.value);
+          const tagLabel = tags[0].length > 8 ? tags[0].slice(0, 7) + "…" : tags[0];
+          return (
+            <React.Fragment key={`tag-${i}`}>
+              <Circle
+                cx={cx}
+                cy={cy - 16}
+                r={6}
+                fill={Colors.warning}
+                opacity={0.9}
+              />
+              <SvgText
+                x={cx}
+                y={cy - 12}
+                fontSize={7}
+                fill="#fff"
+                textAnchor="middle"
+                fontWeight="bold"
+              >
+                T
+              </SvgText>
+              <SvgText
+                x={cx}
+                y={cy - 26}
+                fontSize={9}
+                fill={Colors.warning}
+                textAnchor="middle"
+              >
+                {tagLabel}
+              </SvgText>
+            </React.Fragment>
+          );
         })}
       </Svg>
     </View>
