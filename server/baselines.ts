@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { bloodTestResults, bloodTestSessions, personalBaselines } from "@shared/schema";
-import { eq, sql, asc, inArray, and, isNull, or } from "drizzle-orm";
+import { eq, sql, asc, inArray, and, isNull, or, ne } from "drizzle-orm";
 
 function mean(values: number[]): number {
   if (values.length === 0) return 0;
@@ -13,13 +13,18 @@ function stdDev(values: number[], avg: number): number {
   return Math.sqrt(variance);
 }
 
-export async function computeBaselines(): Promise<void> {
+export async function computeBaselines(excludeSessionId?: number): Promise<void> {
   try {
-    const sessions = await db
+    const allSessions = await db
       .select({ id: bloodTestSessions.id })
       .from(bloodTestSessions)
-      .orderBy(asc(bloodTestSessions.testDate))
-      .limit(3);
+      .orderBy(asc(bloodTestSessions.testDate));
+
+    const priorSessions = excludeSessionId
+      ? allSessions.filter((s) => s.id !== excludeSessionId)
+      : allSessions;
+
+    const sessions = priorSessions.slice(0, 3);
 
     if (sessions.length === 0) return;
     const sessionIds = sessions.map((s) => s.id);

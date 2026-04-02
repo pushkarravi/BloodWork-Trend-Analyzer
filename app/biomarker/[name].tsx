@@ -83,6 +83,17 @@ export default function BiomarkerDetailScreen() {
     },
   });
 
+  const dismissOutlierMutation = useMutation({
+    mutationFn: (resultId: number) =>
+      apiRequest("PATCH", `/api/results/${resultId}/dismiss-outlier`),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/results/biomarker", name] });
+    },
+    onError: () => {
+      Alert.alert("Error", "Could not dismiss this anomaly. Please try again.");
+    },
+  });
+
   if (isLoading) {
     return (
       <View style={styles.loadingContainer}>
@@ -147,15 +158,24 @@ export default function BiomarkerDetailScreen() {
 
         {latest?.outlierFlag && (
           <View style={styles.heroBanner}>
-            <Ionicons name="warning-outline" size={15} color="#E65100" />
+            <Ionicons name="warning-outline" size={15} color="#E65100" style={{ flexShrink: 0 }} />
             <Text style={styles.heroBannerText}>Possible anomaly — significantly different from your baseline</Text>
-            <Pressable
-              onPress={() => confirmOutlierMutation.mutate(latest.id)}
-              style={styles.heroBannerButton}
-              disabled={confirmOutlierMutation.isPending}
-            >
-              <Text style={styles.heroBannerButtonText}>Confirm</Text>
-            </Pressable>
+            <View style={styles.heroBannerActions}>
+              <Pressable
+                onPress={() => dismissOutlierMutation.mutate(latest.id)}
+                style={[styles.heroBannerButton, styles.heroBannerButtonOutline]}
+                disabled={dismissOutlierMutation.isPending}
+              >
+                <Text style={[styles.heroBannerButtonText, { color: "#E65100" }]}>Dismiss</Text>
+              </Pressable>
+              <Pressable
+                onPress={() => confirmOutlierMutation.mutate(latest.id)}
+                style={styles.heroBannerButton}
+                disabled={confirmOutlierMutation.isPending}
+              >
+                <Text style={styles.heroBannerButtonText}>Confirm</Text>
+              </Pressable>
+            </View>
           </View>
         )}
 
@@ -302,8 +322,15 @@ export default function BiomarkerDetailScreen() {
               </View>
               {r.outlierFlag && (
                 <View style={styles.outlierRow}>
-                  <Ionicons name="warning-outline" size={14} color="#FFA726" />
-                  <Text style={styles.outlierText}>Possible anomaly — unusually different from your baseline</Text>
+                  <Ionicons name="warning-outline" size={14} color="#FFA726" style={{ flexShrink: 0 }} />
+                  <Text style={styles.outlierText}>Possible anomaly</Text>
+                  <Pressable
+                    onPress={() => dismissOutlierMutation.mutate(r.id)}
+                    style={styles.dismissButton}
+                    disabled={dismissOutlierMutation.isPending}
+                  >
+                    <Text style={styles.dismissButtonText}>Dismiss</Text>
+                  </Pressable>
                   <Pressable
                     onPress={() => confirmOutlierMutation.mutate(r.id)}
                     style={styles.confirmButton}
@@ -342,27 +369,37 @@ const styles = StyleSheet.create({
   legendDot: { width: 16, height: 10, borderRadius: 3 },
   legendText: { fontSize: 12, color: Colors.textTertiary },
   heroBanner: {
-    flexDirection: "row", alignItems: "center", gap: 8,
+    flexDirection: "row", alignItems: "flex-start", gap: 8,
     backgroundColor: "#FFF8E1", borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10,
     marginTop: 12, marginHorizontal: 0,
   },
   heroBannerText: { flex: 1, fontSize: 12, color: "#E65100", lineHeight: 17 },
+  heroBannerActions: { flexDirection: "row", gap: 6, marginLeft: 4 },
   heroBannerButton: {
-    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8,
     backgroundColor: "#FFA726",
   },
-  heroBannerButtonText: { fontSize: 12, fontWeight: "600" as const, color: "#fff" },
+  heroBannerButtonOutline: {
+    backgroundColor: "transparent",
+    borderWidth: 1, borderColor: "#E65100",
+  },
+  heroBannerButtonText: { fontSize: 11, fontWeight: "600" as const, color: "#fff" },
   outlierRow: {
     flexDirection: "row", alignItems: "center", gap: 6,
     backgroundColor: "#FFF8E1", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8,
     marginTop: 4, marginBottom: 4,
   },
   outlierText: { flex: 1, fontSize: 12, color: "#E65100", lineHeight: 16 },
+  dismissButton: {
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7,
+    backgroundColor: "transparent", borderWidth: 1, borderColor: "#E65100",
+  },
+  dismissButtonText: { fontSize: 11, fontWeight: "600" as const, color: "#E65100" },
   confirmButton: {
-    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8,
+    paddingHorizontal: 8, paddingVertical: 4, borderRadius: 7,
     backgroundColor: "#FFA726",
   },
-  confirmButtonText: { fontSize: 12, fontWeight: "600" as const, color: "#fff" },
+  confirmButtonText: { fontSize: 11, fontWeight: "600" as const, color: "#fff" },
   metaRow: { flexDirection: "row", gap: 8, marginTop: 10, flexWrap: "wrap" as const, justifyContent: "center" },
   categoryPill: {
     paddingHorizontal: 10, paddingVertical: 4, borderRadius: 10,
