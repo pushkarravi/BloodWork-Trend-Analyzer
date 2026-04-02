@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { bloodTestResults, bloodTestSessions, personalBaselines } from "@shared/schema";
-import { eq, sql, asc, inArray, and, isNull, or, ne } from "drizzle-orm";
+import { eq, sql, asc, inArray, and, isNull, or } from "drizzle-orm";
 
 function mean(values: number[]): number {
   if (values.length === 0) return 0;
