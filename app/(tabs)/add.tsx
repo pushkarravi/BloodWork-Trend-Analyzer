@@ -43,6 +43,8 @@ export default function AddScreen() {
   const [results, setResults] = useState<PendingResult[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [showSearch, setShowSearch] = useState(false);
+  const [tags, setTags] = useState<string[]>([]);
+  const [tagInput, setTagInput] = useState("");
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -60,6 +62,7 @@ export default function AddScreen() {
             referenceMin: r.referenceMin ? parseFloat(r.referenceMin) : null,
             referenceMax: r.referenceMax ? parseFloat(r.referenceMax) : null,
           })),
+        tags,
       };
       const res = await apiRequest("POST", "/api/sessions", payload);
       return res.json();
@@ -72,6 +75,8 @@ export default function AddScreen() {
       setResults([]);
       setLabName("");
       setTestDate(new Date().toISOString().split("T")[0]);
+      setTags([]);
+      setTagInput("");
       Alert.alert("Saved", "Blood work results saved successfully.");
     },
     onError: (err: any) => {
@@ -423,6 +428,18 @@ export default function AddScreen() {
     if (Platform.OS !== "web") Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
   }, []);
 
+  const addTag = useCallback((text: string) => {
+    const trimmed = text.trim().toLowerCase();
+    if (trimmed && !tags.includes(trimmed) && tags.length < 8) {
+      setTags((prev) => [...prev, trimmed]);
+    }
+    setTagInput("");
+  }, [tags]);
+
+  const removeTag = useCallback((tag: string) => {
+    setTags((prev) => prev.filter((t) => t !== tag));
+  }, []);
+
   const getResultStatus = useCallback((r: PendingResult): "normal" | "warning" | "critical" => {
     const val = parseFloat(r.value);
     if (isNaN(val)) return "normal";
@@ -599,6 +616,39 @@ export default function AddScreen() {
           placeholder="e.g., Quest Diagnostics"
           placeholderTextColor={Colors.textTertiary}
         />
+      </View>
+
+      <View style={styles.fieldGroup}>
+        <Text style={styles.fieldLabel}>Tags (optional)</Text>
+        <View style={styles.tagInputRow}>
+          <TextInput
+            style={styles.tagInput}
+            value={tagInput}
+            onChangeText={setTagInput}
+            onSubmitEditing={() => addTag(tagInput)}
+            placeholder="fasting, exercise, stressed..."
+            placeholderTextColor={Colors.textTertiary}
+            returnKeyType="done"
+            blurOnSubmit={false}
+          />
+          {tagInput.trim() !== "" && (
+            <Pressable style={styles.tagAddBtn} onPress={() => addTag(tagInput)}>
+              <Feather name="plus" size={18} color={Colors.primary} />
+            </Pressable>
+          )}
+        </View>
+        {tags.length > 0 && (
+          <View style={styles.tagChipsRow}>
+            {tags.map((tag) => (
+              <View key={tag} style={styles.tagChipItem}>
+                <Text style={styles.tagChipText}>{tag}</Text>
+                <Pressable onPress={() => removeTag(tag)} hitSlop={8}>
+                  <Feather name="x" size={12} color={Colors.primary} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
       </View>
 
       <View style={styles.resultsHeader}>
@@ -918,4 +968,18 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   saveButtonText: { color: Colors.textInverse, fontSize: 16, fontWeight: "600" as const },
+  tagInputRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  tagInput: {
+    flex: 1, backgroundColor: Colors.card, borderRadius: 12,
+    padding: 12, fontSize: 15, color: Colors.text,
+    borderWidth: 1, borderColor: Colors.cardBorder,
+  },
+  tagAddBtn: { padding: 10, backgroundColor: Colors.secondary, borderRadius: 10 },
+  tagChipsRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 10 },
+  tagChipItem: {
+    flexDirection: "row", alignItems: "center", gap: 6,
+    paddingHorizontal: 12, paddingVertical: 6,
+    backgroundColor: Colors.secondary, borderRadius: 20,
+  },
+  tagChipText: { fontSize: 13, color: Colors.primary, fontWeight: "600" as const },
 });

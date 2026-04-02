@@ -7,13 +7,18 @@ import {
   ActivityIndicator,
   Pressable,
   Platform,
+  Modal,
+  TextInput,
+  TouchableWithoutFeedback,
+  KeyboardAvoidingView,
 } from "react-native";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Colors from "@/constants/colors";
 import { StatusBadge, getStatusColor } from "@/components/StatusBadge";
+import { apiRequest } from "@/lib/query-client";
 
 type InsightItem = {
   id: number;
@@ -76,6 +81,13 @@ const TREND_ICON: Record<string, { name: "trending-up" | "trending-down" | "remo
   stable: { name: "remove", color: Colors.textTertiary },
 };
 
+type Goal = {
+  id: number;
+  biomarkerName: string;
+  targetValue: number;
+  direction: string;
+};
+
 function RiskBar({ score }: { score: number }) {
   const pct = Math.min((score / 2) * 100, 100);
   const color = score >= 1 ? Colors.statusRed : score >= 0.4 ? "#FFA726" : Colors.statusGreen;
@@ -102,6 +114,60 @@ export default function InsightsScreen() {
     for (const r of trendData ?? []) m[r.biomarkerName] = r;
     return m;
   }, [trendData]);
+
+  const qc = useQueryClient();
+  const { data: goalsList = [] } = useQuery<Goal[]>({ queryKey: ["/api/goals"] });
+  const { data: allResults = [] } = useQuery<any[]>({ queryKey: ["/api/results"] });
+
+  const latestByBiomarker = React.useMemo(() => {
+    const map: Record<string, any> = {};
+    for (const r of allResults) {
+      const existing = map[r.biomarkerName];
+      if (!existing || new Date(r.testDate) > new Date(existing.testDate)) {
+        map[r.biomarkerName] = r;
+      }
+    }
+    return map;
+  }, [allResults]);
+
+  const [showGoalModal, setShowGoalModal] = useState(false);
+  const [goalBiomarker, setGoalBiomarker] = useState("");
+  const [goalTarget, setGoalTarget] = useState("");
+  const [goalDirection, setGoalDirection] = useState<"increase" | "decrease">("increase");
+
+  const createGoalMutation = useMutation({
+    mutationFn: async () => {
+      const res = await apiRequest("POST", "/api/goals", {
+        biomarkerName: goalBiomarker.trim(),
+        targetValue: parseFloat(goalTarget),
+        direction: goalDirection,
+      });
+      return res.json();
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["/api/goals"] });
+      setShowGoalModal(false);
+      setGoalBiomarker("");
+      setGoalTarget("");
+      setGoalDirection("increase");
+    },
+  });
+
+  const deleteGoalMutation = useMutation({
+    mutationFn: (id: number) => apiRequest("DELETE", `/api/goals/${id}`),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["/api/goals"] }),
+  });
+
+  const goalProgress = (goal: Goal): number => {
+    const latest = latestByBiomarker[goal.biomarkerName];
+    if (!latest) return 0;
+    const current = latest.value as number;
+    if (goal.direction === "increase") {
+      return Math.min((current / goal.targetValue) * 100, 100);
+    }
+    if (current <= goal.targetValue) return 100;
+    return Math.max(0, 100 - ((current - goal.targetValue) / goal.targetValue) * 100);
+  };
 
   const topInWeb = Platform.OS === "web" ? insets.top + 67 : insets.top + 16;
 
@@ -244,6 +310,123 @@ export default function InsightsScreen() {
           })
         )}
       </View>
+      <View style={styles.section}>
+        <View style={styles.goalSectionHeader}>
+          <Text style={styles.sectionTitle}>Goals</Text>
+          <Pressable style={styles.newGoalBtn} onPress={() => setShowGoalModal(true)}>
+            <Ionicons name="add" size={16} color={Colors.primary} />
+            <Text style={styles.newGoalBtnText}>New Goal</Text>
+          </Pressable>
+        </View>
+
+        {goalsList.length === 0 ? (
+          <View style={styles.emptyCard}>
+            <Ionicons name="flag-outline" size={36} color={Colors.textTertiary} />
+            <Text style={styles.emptyTitle}>No goals yet</Text>
+            <Text style={styles.emptyBody}>Set a target for a biomarker to track your progress.</Text>
+          </View>
+        ) : (
+          goalsList.map((goal) => {
+            const latest = latestByBiomarker[goal.biomarkerName];
+            const pct = goalProgress(goal);
+            const barColor = pct >= 100 ? Colors.statusGreen : pct >= 60 ? Colors.warning : Colors.primary;
+            return (
+              <View key={goal.id} style={styles.goalCard}>
+                <View style={styles.goalCardHeader}>
+                  <View style={styles.goalCardLeft}>
+                    <Text style={styles.goalBiomarker}>{goal.biomarkerName}</Text>
+                    <View style={styles.goalDirectionPill}>
+                      <Ionicons
+                        name={goal.direction === "increase" ? "trending-up" : "trending-down"}
+                        size={12}
+                        color={goal.direction === "increase" ? Colors.statusGreen : Colors.statusRed}
+                      />
+                      <Text style={[styles.goalDirectionText, { color: goal.direction === "increase" ? Colors.statusGreen : Colors.statusRed }]}>
+                        {goal.direction === "increase" ? "Increase" : "Decrease"} to {goal.targetValue}
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.goalCardRight}>
+                    {latest ? (
+                      <Text style={styles.goalCurrentValue}>
+                        {latest.value % 1 === 0 ? latest.value : latest.value.toFixed(1)} {latest.unit}
+                      </Text>
+                    ) : (
+                      <Text style={styles.goalNoData}>No data</Text>
+                    )}
+                    <Pressable onPress={() => deleteGoalMutation.mutate(goal.id)} hitSlop={8}>
+                      <Ionicons name="trash-outline" size={16} color={Colors.textTertiary} />
+                    </Pressable>
+                  </View>
+                </View>
+                <View style={styles.goalBarTrack}>
+                  <View style={[styles.goalBarFill, { width: `${pct}%` as any, backgroundColor: barColor }]} />
+                </View>
+                <Text style={styles.goalPct}>{Math.round(pct)}% to goal</Text>
+              </View>
+            );
+          })
+        )}
+      </View>
+
+      <Modal visible={showGoalModal} transparent animationType="slide" onRequestClose={() => setShowGoalModal(false)}>
+        <TouchableWithoutFeedback onPress={() => setShowGoalModal(false)}>
+          <View style={styles.modalOverlay} />
+        </TouchableWithoutFeedback>
+        <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.modalSheet}>
+          <View style={styles.modalHandle} />
+          <Text style={styles.modalTitle}>New Goal</Text>
+
+          <Text style={styles.modalLabel}>Biomarker</Text>
+          <TextInput
+            style={styles.modalInput}
+            value={goalBiomarker}
+            onChangeText={setGoalBiomarker}
+            placeholder="e.g. HDL Cholesterol"
+            placeholderTextColor={Colors.textTertiary}
+          />
+
+          <Text style={styles.modalLabel}>Target Value</Text>
+          <TextInput
+            style={styles.modalInput}
+            value={goalTarget}
+            onChangeText={setGoalTarget}
+            placeholder="e.g. 60"
+            placeholderTextColor={Colors.textTertiary}
+            keyboardType="decimal-pad"
+          />
+
+          <Text style={styles.modalLabel}>Direction</Text>
+          <View style={styles.directionToggle}>
+            <Pressable
+              style={[styles.directionBtn, goalDirection === "increase" && styles.directionBtnActive]}
+              onPress={() => setGoalDirection("increase")}
+            >
+              <Ionicons name="trending-up" size={16} color={goalDirection === "increase" ? Colors.textInverse : Colors.textSecondary} />
+              <Text style={[styles.directionBtnText, goalDirection === "increase" && styles.directionBtnTextActive]}>Increase</Text>
+            </Pressable>
+            <Pressable
+              style={[styles.directionBtn, goalDirection === "decrease" && styles.directionBtnActive]}
+              onPress={() => setGoalDirection("decrease")}
+            >
+              <Ionicons name="trending-down" size={16} color={goalDirection === "decrease" ? Colors.textInverse : Colors.textSecondary} />
+              <Text style={[styles.directionBtnText, goalDirection === "decrease" && styles.directionBtnTextActive]}>Decrease</Text>
+            </Pressable>
+          </View>
+
+          <Pressable
+            style={[styles.modalSaveBtn, (!goalBiomarker.trim() || !goalTarget.trim() || isNaN(parseFloat(goalTarget))) && { opacity: 0.5 }]}
+            onPress={() => createGoalMutation.mutate()}
+            disabled={!goalBiomarker.trim() || !goalTarget.trim() || isNaN(parseFloat(goalTarget)) || createGoalMutation.isPending}
+          >
+            {createGoalMutation.isPending ? (
+              <ActivityIndicator color={Colors.textInverse} />
+            ) : (
+              <Text style={styles.modalSaveBtnText}>Save Goal</Text>
+            )}
+          </Pressable>
+        </KeyboardAvoidingView>
+      </Modal>
     </ScrollView>
   );
 }
@@ -304,4 +487,56 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { fontSize: 17, fontWeight: "700" as const, color: Colors.text, marginTop: 12 },
   emptyBody: { fontSize: 14, color: Colors.textSecondary, textAlign: "center", marginTop: 6, lineHeight: 20 },
+  goalSectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
+  newGoalBtn: {
+    flexDirection: "row", alignItems: "center", gap: 4,
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 10,
+    backgroundColor: Colors.secondary,
+  },
+  newGoalBtnText: { fontSize: 13, fontWeight: "600" as const, color: Colors.primary },
+  goalCard: {
+    backgroundColor: Colors.card, borderRadius: 14, padding: 14, marginBottom: 10,
+    borderWidth: 1, borderColor: Colors.cardBorder,
+  },
+  goalCardHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 10 },
+  goalCardLeft: { flex: 1 },
+  goalBiomarker: { fontSize: 15, fontWeight: "600" as const, color: Colors.text },
+  goalDirectionPill: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
+  goalDirectionText: { fontSize: 12, fontWeight: "600" as const },
+  goalCardRight: { alignItems: "flex-end", gap: 6 },
+  goalCurrentValue: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
+  goalNoData: { fontSize: 13, color: Colors.textTertiary },
+  goalBarTrack: { height: 6, backgroundColor: Colors.cardBorder, borderRadius: 3, overflow: "hidden" },
+  goalBarFill: { height: "100%", borderRadius: 3 },
+  goalPct: { fontSize: 11, color: Colors.textTertiary, marginTop: 5 },
+  modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)" },
+  modalSheet: {
+    backgroundColor: Colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24,
+    paddingHorizontal: 24, paddingTop: 12, paddingBottom: 40,
+  },
+  modalHandle: {
+    width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.border,
+    alignSelf: "center", marginBottom: 20,
+  },
+  modalTitle: { fontSize: 20, fontWeight: "700" as const, color: Colors.text, marginBottom: 20 },
+  modalLabel: { fontSize: 13, fontWeight: "600" as const, color: Colors.textSecondary, marginBottom: 6, marginTop: 12 },
+  modalInput: {
+    backgroundColor: Colors.surfaceElevated, borderRadius: 12,
+    padding: 13, fontSize: 15, color: Colors.text,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  directionToggle: { flexDirection: "row", gap: 12, marginTop: 4 },
+  directionBtn: {
+    flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center",
+    gap: 6, padding: 12, borderRadius: 12,
+    backgroundColor: Colors.surfaceElevated, borderWidth: 1, borderColor: Colors.border,
+  },
+  directionBtnActive: { backgroundColor: Colors.primary, borderColor: Colors.primary },
+  directionBtnText: { fontSize: 14, fontWeight: "600" as const, color: Colors.textSecondary },
+  directionBtnTextActive: { color: Colors.textInverse },
+  modalSaveBtn: {
+    backgroundColor: Colors.primary, borderRadius: 14, padding: 16,
+    alignItems: "center", marginTop: 24,
+  },
+  modalSaveBtnText: { color: Colors.textInverse, fontSize: 16, fontWeight: "600" as const },
 });

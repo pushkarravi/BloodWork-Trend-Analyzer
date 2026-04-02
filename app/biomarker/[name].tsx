@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useMemo } from "react";
 import {
   StyleSheet,
   Text,
@@ -8,6 +8,10 @@ import {
   Pressable,
   Platform,
   Alert,
+  Modal,
+  TextInput,
+  TouchableWithoutFeedback,
+  FlatList,
 } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +20,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 import { StatusBadge, getStatusColor } from "@/components/StatusBadge";
-import { TrendChart } from "@/components/TrendChart";
+import { TrendChart, OverlaySeries } from "@/components/TrendChart";
 import { getBiomarkerByName } from "@/constants/biomarkers";
 
 type ExplanationData = {
@@ -71,6 +75,41 @@ export default function BiomarkerDetailScreen() {
 
   const biomarkerRef = getBiomarkerByName(name || "");
   const queryClient = useQueryClient();
+
+  const [compareNames, setCompareNames] = useState<string[]>([]);
+  const [showCompareModal, setShowCompareModal] = useState(false);
+  const [compareSearch, setCompareSearch] = useState("");
+
+  const { data: allResults = [] } = useQuery<any[]>({ queryKey: ["/api/results"] });
+
+  const availableBiomarkers = useMemo(() => {
+    const seen = new Set<string>();
+    const list: string[] = [];
+    for (const r of allResults) {
+      if (r.biomarkerName !== name && !seen.has(r.biomarkerName)) {
+        seen.add(r.biomarkerName);
+        list.push(r.biomarkerName);
+      }
+    }
+    return list.sort();
+  }, [allResults, name]);
+
+  const filteredBiomarkers = useMemo(() =>
+    compareSearch.trim()
+      ? availableBiomarkers.filter((b) => b.toLowerCase().includes(compareSearch.toLowerCase()))
+      : availableBiomarkers,
+    [availableBiomarkers, compareSearch]
+  );
+
+  const { data: compare1Results } = useQuery<any[]>({
+    queryKey: ["/api/results/biomarker", compareNames[0]],
+    enabled: !!compareNames[0],
+  });
+
+  const { data: compare2Results } = useQuery<any[]>({
+    queryKey: ["/api/results/biomarker", compareNames[1]],
+    enabled: !!compareNames[1],
+  });
 
   const confirmOutlierMutation = useMutation({
     mutationFn: (resultId: number) =>
@@ -136,6 +175,50 @@ export default function BiomarkerDetailScreen() {
     date: r.testDate,
     value: r.value,
   }));
+
+  const COMPARE_COLORS = [Colors.primary, "#1565C0", "#7B1FA2"] as const;
+
+  const overlaySeries: OverlaySeries[] | undefined = compareNames.length > 0
+    ? [
+        {
+          name: name ?? "",
+          data: chartData,
+          referenceMin: latest?.referenceMin ?? biomarkerRef?.referenceMin,
+          referenceMax: latest?.referenceMax ?? biomarkerRef?.referenceMax,
+          color: COMPARE_COLORS[0],
+        },
+        ...(compareNames[0] && compare1Results
+          ? [{
+              name: compareNames[0],
+              data: [...compare1Results]
+                .sort((a: any, b: any) => new Date(a.testDate).getTime() - new Date(b.testDate).getTime())
+                .map((r: any) => ({ date: r.testDate, value: r.value })),
+              referenceMin: compare1Results.find((r: any) => r.referenceMin != null)?.referenceMin,
+              referenceMax: compare1Results.find((r: any) => r.referenceMax != null)?.referenceMax,
+              color: COMPARE_COLORS[1],
+            }]
+          : []),
+        ...(compareNames[1] && compare2Results
+          ? [{
+              name: compareNames[1],
+              data: [...compare2Results]
+                .sort((a: any, b: any) => new Date(a.testDate).getTime() - new Date(b.testDate).getTime())
+                .map((r: any) => ({ date: r.testDate, value: r.value })),
+              referenceMin: compare2Results.find((r: any) => r.referenceMin != null)?.referenceMin,
+              referenceMax: compare2Results.find((r: any) => r.referenceMax != null)?.referenceMax,
+              color: COMPARE_COLORS[2],
+            }]
+          : []),
+      ]
+    : undefined;
+
+  const toggleCompareName = (bName: string) => {
+    if (compareNames.includes(bName)) {
+      setCompareNames((prev) => prev.filter((n) => n !== bName));
+    } else if (compareNames.length < 2) {
+      setCompareNames((prev) => [...prev, bName]);
+    }
+  };
 
   return (
     <ScrollView
@@ -224,14 +307,45 @@ export default function BiomarkerDetailScreen() {
       </View>
 
       <View style={styles.section}>
-        <Text style={styles.sectionTitle}>Trend</Text>
+        <View style={styles.trendSectionHeader}>
+          <Text style={styles.sectionTitle}>Trend</Text>
+          <Pressable style={styles.compareBtn} onPress={() => setShowCompareModal(true)}>
+            <Ionicons name="git-compare-outline" size={15} color={Colors.primary} />
+            <Text style={styles.compareBtnText}>Compare</Text>
+            {compareNames.length > 0 && (
+              <View style={styles.compareBadge}>
+                <Text style={styles.compareBadgeText}>{compareNames.length}</Text>
+              </View>
+            )}
+          </Pressable>
+        </View>
+
+        {compareNames.length > 0 && (
+          <View style={styles.compareChips}>
+            <View style={styles.compareChip}>
+              <View style={[styles.compareChipDot, { backgroundColor: Colors.primary }]} />
+              <Text style={styles.compareChipText} numberOfLines={1}>{name}</Text>
+            </View>
+            {compareNames.map((n, i) => (
+              <View key={n} style={styles.compareChip}>
+                <View style={[styles.compareChipDot, { backgroundColor: COMPARE_COLORS[i + 1] }]} />
+                <Text style={styles.compareChipText} numberOfLines={1}>{n}</Text>
+                <Pressable onPress={() => toggleCompareName(n)} hitSlop={8}>
+                  <Ionicons name="close" size={13} color={Colors.textTertiary} />
+                </Pressable>
+              </View>
+            ))}
+          </View>
+        )}
+
         <TrendChart
           data={chartData}
           referenceMin={latest?.referenceMin ?? biomarkerRef?.referenceMin}
           referenceMax={latest?.referenceMax ?? biomarkerRef?.referenceMax}
           unit={latest?.unit || biomarkerRef?.unit}
+          overlaySeries={overlaySeries}
         />
-        {(latest?.referenceMin != null || latest?.referenceMax != null) && (
+        {!overlaySeries && (latest?.referenceMin != null || latest?.referenceMax != null) && (
           <View style={styles.legendRow}>
             <View style={[styles.legendDot, { backgroundColor: Colors.chartRangeGreen }]} />
             <Text style={styles.legendText}>
@@ -240,6 +354,54 @@ export default function BiomarkerDetailScreen() {
           </View>
         )}
       </View>
+
+      <Modal visible={showCompareModal} transparent animationType="slide" onRequestClose={() => setShowCompareModal(false)}>
+        <TouchableWithoutFeedback onPress={() => setShowCompareModal(false)}>
+          <View style={styles.compareModalOverlay} />
+        </TouchableWithoutFeedback>
+        <View style={styles.compareModalSheet}>
+          <View style={styles.compareModalHandle} />
+          <View style={styles.compareModalTitleRow}>
+            <Text style={styles.compareModalTitle}>Compare Biomarkers</Text>
+            <Text style={styles.compareModalSubtitle}>Select up to 2 to overlay</Text>
+          </View>
+          <TextInput
+            style={styles.compareSearch}
+            value={compareSearch}
+            onChangeText={setCompareSearch}
+            placeholder="Search biomarkers..."
+            placeholderTextColor={Colors.textTertiary}
+            autoFocus
+          />
+          <FlatList
+            data={filteredBiomarkers}
+            keyExtractor={(item) => item}
+            style={styles.compareList}
+            keyboardShouldPersistTaps="handled"
+            renderItem={({ item }) => {
+              const selected = compareNames.includes(item);
+              const disabled = !selected && compareNames.length >= 2;
+              return (
+                <Pressable
+                  style={[styles.compareListItem, selected && styles.compareListItemSelected, disabled && { opacity: 0.4 }]}
+                  onPress={() => toggleCompareName(item)}
+                  disabled={disabled}
+                >
+                  <Text style={[styles.compareListItemText, selected && { color: Colors.primary }]}>{item}</Text>
+                  {selected && <Ionicons name="checkmark-circle" size={18} color={Colors.primary} />}
+                </Pressable>
+              );
+            }}
+            ListEmptyComponent={<Text style={styles.compareEmpty}>No biomarkers found</Text>}
+          />
+          <Pressable
+            style={styles.compareDoneBtn}
+            onPress={() => { setShowCompareModal(false); setCompareSearch(""); }}
+          >
+            <Text style={styles.comparedoneBtnText}>Done</Text>
+          </Pressable>
+        </View>
+      </Modal>
 
       <View style={styles.section}>
         <Pressable
@@ -444,4 +606,57 @@ const styles = StyleSheet.create({
   historyValueContainer: { alignItems: "flex-end", marginRight: 10 },
   historyValue: { fontSize: 16, fontWeight: "700" as const },
   historyUnit: { fontSize: 10, color: Colors.textTertiary },
+  trendSectionHeader: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 12 },
+  compareBtn: {
+    flexDirection: "row", alignItems: "center", gap: 5,
+    paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10,
+    backgroundColor: Colors.secondary,
+  },
+  compareBtnText: { fontSize: 13, fontWeight: "600" as const, color: Colors.primary },
+  compareBadge: {
+    minWidth: 18, height: 18, borderRadius: 9, backgroundColor: Colors.primary,
+    alignItems: "center", justifyContent: "center", paddingHorizontal: 4,
+  },
+  compareBadgeText: { fontSize: 11, fontWeight: "700" as const, color: Colors.textInverse },
+  compareChips: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 10 },
+  compareChip: {
+    flexDirection: "row", alignItems: "center", gap: 6,
+    paddingHorizontal: 10, paddingVertical: 5, borderRadius: 16,
+    backgroundColor: Colors.surfaceElevated, borderWidth: 1, borderColor: Colors.border,
+    maxWidth: 160,
+  },
+  compareChipDot: { width: 8, height: 8, borderRadius: 4 },
+  compareChipText: { fontSize: 12, color: Colors.text, fontWeight: "500" as const, flex: 1 },
+  compareModalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)" },
+  compareModalSheet: {
+    backgroundColor: Colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24,
+    paddingTop: 12, paddingBottom: 40, maxHeight: "75%",
+  },
+  compareModalHandle: {
+    width: 36, height: 4, borderRadius: 2, backgroundColor: Colors.border,
+    alignSelf: "center", marginBottom: 16,
+  },
+  compareModalTitleRow: { paddingHorizontal: 20, marginBottom: 12 },
+  compareModalTitle: { fontSize: 18, fontWeight: "700" as const, color: Colors.text },
+  compareModalSubtitle: { fontSize: 13, color: Colors.textSecondary, marginTop: 2 },
+  compareSearch: {
+    marginHorizontal: 20, marginBottom: 8,
+    backgroundColor: Colors.surfaceElevated, borderRadius: 12,
+    padding: 12, fontSize: 15, color: Colors.text,
+    borderWidth: 1, borderColor: Colors.border,
+  },
+  compareList: { flex: 1 },
+  compareListItem: {
+    flexDirection: "row", alignItems: "center", justifyContent: "space-between",
+    paddingHorizontal: 20, paddingVertical: 14,
+    borderBottomWidth: 1, borderBottomColor: Colors.divider,
+  },
+  compareListItemSelected: { backgroundColor: Colors.secondary },
+  compareListItemText: { fontSize: 15, color: Colors.text, flex: 1 },
+  compareEmpty: { textAlign: "center", color: Colors.textTertiary, fontSize: 14, marginTop: 24 },
+  compareDoneBtn: {
+    marginHorizontal: 20, marginTop: 12,
+    backgroundColor: Colors.primary, borderRadius: 14, padding: 14, alignItems: "center",
+  },
+  comparedoneBtnText: { color: Colors.textInverse, fontSize: 16, fontWeight: "600" as const },
 });

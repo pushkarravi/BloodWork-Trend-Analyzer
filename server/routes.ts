@@ -13,8 +13,8 @@ import { detectChangeEvents } from "./change-events";
 import { generateHealthStory, getLatestHealthStory } from "./health-story";
 import { getOrCreateExplanation, getSystemCategory } from "./ai-explanation";
 import { db } from "./db";
-import { trendSnapshots, insightScores, systemScores, bloodTestResults, changeEvents } from "@shared/schema";
-import { eq, sql } from "drizzle-orm";
+import { trendSnapshots, insightScores, systemScores, bloodTestResults, changeEvents, sessionTags, goals } from "@shared/schema";
+import { eq, sql, desc, and } from "drizzle-orm";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
@@ -28,7 +28,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/sessions", async (_req: Request, res: Response) => {
     try {
       const sessions = await storage.getSessions();
-      res.json(sessions);
+      const allTags = await db.select().from(sessionTags);
+      const tagsBySession: Record<number, string[]> = {};
+      for (const t of allTags) {
+        if (!tagsBySession[t.sessionId]) tagsBySession[t.sessionId] = [];
+        tagsBySession[t.sessionId].push(t.tag);
+      }
+      res.json(sessions.map((s) => ({ ...s, tags: tagsBySession[s.id] ?? [] })));
     } catch (error) {
       console.error("Error fetching sessions:", error);
       res.status(500).json({ error: "Failed to fetch sessions" });
@@ -50,7 +56,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/sessions", async (req: Request, res: Response) => {
     try {
-      const { testDate, labName, notes, results } = req.body;
+      const { testDate, labName, notes, results, tags } = req.body;
       const session = await storage.createSession({
         testDate: new Date(testDate),
         labName,
@@ -111,6 +117,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await detectChangeEvents(session.id);
       await computeSystemScores();
       await computeRiskScores();
+      if (tags && Array.isArray(tags) && tags.length > 0) {
+        await db.insert(sessionTags).values(
+          (tags as string[]).filter(Boolean).map((tag: string) => ({ sessionId: session.id, tag: tag.trim().toLowerCase() })),
+        );
+      }
       generateHealthStory(session.id).catch((e) =>
         console.error("Health story generation failed:", e)
       );
@@ -579,6 +590,70 @@ Return ONLY valid JSON:
       }
       console.error("Error fetching explanation:", error);
       res.status(500).json({ error: "Failed to fetch explanation" });
+    }
+  });
+
+  app.get("/api/sessions/:id/tags", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const tags = await db.select().from(sessionTags).where(eq(sessionTags.sessionId, id));
+      res.json(tags);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch tags" });
+    }
+  });
+
+  app.post("/api/sessions/:id/tags", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      const { tag } = req.body;
+      if (!tag || typeof tag !== "string") return res.status(400).json({ error: "tag is required" });
+      const [created] = await db.insert(sessionTags).values({ sessionId: id, tag: tag.trim().toLowerCase() }).returning();
+      res.status(201).json(created);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to add tag" });
+    }
+  });
+
+  app.delete("/api/sessions/:id/tags/:tagId", async (req: Request, res: Response) => {
+    try {
+      const tagId = parseInt(req.params.tagId);
+      await db.delete(sessionTags).where(eq(sessionTags.id, tagId));
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete tag" });
+    }
+  });
+
+  app.get("/api/goals", async (_req: Request, res: Response) => {
+    try {
+      const all = await db.select().from(goals).orderBy(desc(goals.createdAt));
+      res.json(all);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to fetch goals" });
+    }
+  });
+
+  app.post("/api/goals", async (req: Request, res: Response) => {
+    try {
+      const { biomarkerName, targetValue, direction } = req.body;
+      if (!biomarkerName || targetValue == null || !direction) {
+        return res.status(400).json({ error: "biomarkerName, targetValue, and direction are required" });
+      }
+      const [created] = await db.insert(goals).values({ biomarkerName, targetValue: parseFloat(targetValue), direction }).returning();
+      res.status(201).json(created);
+    } catch (error) {
+      res.status(500).json({ error: "Failed to create goal" });
+    }
+  });
+
+  app.delete("/api/goals/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(req.params.id);
+      await db.delete(goals).where(eq(goals.id, id));
+      res.status(204).send();
+    } catch (error) {
+      res.status(500).json({ error: "Failed to delete goal" });
     }
   });
 

@@ -30,6 +30,20 @@ export default function TimelineScreen() {
     queryKey: ["/api/results"],
   });
 
+  const { data: sessions = [] } = useQuery<any[]>({ queryKey: ["/api/sessions"] });
+
+  const tagsByDate = useMemo(() => {
+    const map: Record<string, string[]> = {};
+    for (const s of sessions) {
+      if (!s.tags?.length) continue;
+      const key = new Date(s.testDate).toLocaleDateString("en-US", {
+        month: "long", day: "numeric", year: "numeric",
+      });
+      map[key] = s.tags;
+    }
+    return map;
+  }, [sessions]);
+
   const filtered = useMemo(() => {
     if (!results) return [];
     let items = [...results];
@@ -141,9 +155,20 @@ export default function TimelineScreen() {
       ) : grouped ? (
         Object.entries(grouped).map(([date, items]) => (
           <View key={date} style={styles.section}>
-            <View style={styles.dateHeader}>
-              <View style={styles.dateDot} />
-              <Text style={styles.dateLabel}>{date}</Text>
+            <View style={styles.dateHeaderRow}>
+              <View style={styles.dateHeader}>
+                <View style={styles.dateDot} />
+                <Text style={styles.dateLabel}>{date}</Text>
+              </View>
+              {tagsByDate[date]?.length > 0 && (
+                <View style={styles.sessionTagsRow}>
+                  {tagsByDate[date].map((t: string) => (
+                    <View key={t} style={styles.sessionTag}>
+                      <Text style={styles.sessionTagText}>{t}</Text>
+                    </View>
+                  ))}
+                </View>
+              )}
             </View>
             {items.map((r: any) => (
               <Pressable
@@ -233,9 +258,16 @@ const styles = StyleSheet.create({
   emptyState: { alignItems: "center", paddingTop: 60, gap: 12 },
   emptyText: { fontSize: 16, color: Colors.textTertiary },
   section: { paddingHorizontal: 20, marginBottom: 16 },
-  dateHeader: { flexDirection: "row", alignItems: "center", marginBottom: 10, gap: 8 },
+  dateHeaderRow: { marginBottom: 10 },
+  dateHeader: { flexDirection: "row", alignItems: "center", gap: 8 },
   dateDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: Colors.primary },
   dateLabel: { fontSize: 14, fontWeight: "600" as const, color: Colors.textSecondary },
+  sessionTagsRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 6, paddingLeft: 16 },
+  sessionTag: {
+    paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10,
+    backgroundColor: Colors.secondary, borderWidth: 1, borderColor: Colors.primary + "33",
+  },
+  sessionTagText: { fontSize: 11, fontWeight: "600" as const, color: Colors.primary },
   flatList: { paddingHorizontal: 20 },
   resultRow: {
     flexDirection: "row",

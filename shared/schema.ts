@@ -154,6 +154,23 @@ export const healthStories = pgTable("health_stories", {
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
+export const sessionTags = pgTable("session_tags", {
+  id: serial("id").primaryKey(),
+  sessionId: integer("session_id")
+    .notNull()
+    .references(() => bloodTestSessions.id, { onDelete: "cascade" }),
+  tag: text("tag").notNull(),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const goals = pgTable("goals", {
+  id: serial("id").primaryKey(),
+  biomarkerName: text("biomarker_name").notNull(),
+  targetValue: real("target_value").notNull(),
+  direction: text("direction").notNull(),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
@@ -210,3 +227,5 @@ export type BiomarkerExplanation = typeof biomarkerExplanations.$inferSelect;
 export type PersonalBaseline = typeof personalBaselines.$inferSelect;
 export type ChangeEvent = typeof changeEvents.$inferSelect;
 export type HealthStory = typeof healthStories.$inferSelect;
+export type SessionTag = typeof sessionTags.$inferSelect;
+export type Goal = typeof goals.$inferSelect;
