@@ -1,6 +1,6 @@
 import { db } from "./db";
-import { bloodTestResults, bloodTestSessions, changeEvents, trendSnapshots } from "@shared/schema";
-import { eq, asc, and } from "drizzle-orm";
+import { bloodTestResults, bloodTestSessions, changeEvents } from "@shared/schema";
+import { eq, asc, and, inArray } from "drizzle-orm";
 
 function fmt(value: number): string {
   return value % 1 === 0 ? value.toString() : value.toFixed(1);
@@ -17,6 +17,18 @@ function isInRange(value: number, refMin: number | null, refMax: number | null):
   return true;
 }
 
+function linearSlope(points: number[]): number {
+  const n = points.length;
+  if (n < 2) return 0;
+  let sumX = 0, sumY = 0, sumXY = 0, sumX2 = 0;
+  for (let i = 0; i < n; i++) {
+    sumX += i; sumY += points[i]; sumXY += i * points[i]; sumX2 += i * i;
+  }
+  const denom = n * sumX2 - sumX * sumX;
+  if (denom === 0) return 0;
+  return (n * sumXY - sumX * sumY) / denom;
+}
+
 export async function detectChangeEvents(sessionId: number): Promise<void> {
   try {
     const allSessions = await db
@@ -28,6 +40,7 @@ export async function detectChangeEvents(sessionId: number): Promise<void> {
     if (currentIndex <= 0) return;
 
     const prevSessionId = allSessions[currentIndex - 1].id;
+    const priorSessionIds = allSessions.slice(0, currentIndex).map((s) => s.id);
 
     const currResults = await db
       .select()
@@ -41,8 +54,22 @@ export async function detectChangeEvents(sessionId: number): Promise<void> {
 
     const prevMap = new Map(prevResults.map((r) => [r.biomarkerName, r]));
 
-    const trends = await db.select().from(trendSnapshots);
-    const trendMap = new Map(trends.map((t) => [t.biomarkerName, t]));
+    // Collect all prior-session values per biomarker to compute pre-current-session slopes.
+    // This avoids relying on trendSnapshots which have already been updated with the current session.
+    const priorHistoryRows = await db
+      .select({ sessionId: bloodTestResults.sessionId, biomarkerName: bloodTestResults.biomarkerName, value: bloodTestResults.value })
+      .from(bloodTestResults)
+      .where(and(
+        inArray(bloodTestResults.sessionId, priorSessionIds),
+        eq(bloodTestResults.isDerived, false)
+      ));
+
+    const priorByBiomarker = new Map<string, number[]>();
+    for (const row of priorHistoryRows) {
+      const arr = priorByBiomarker.get(row.biomarkerName) ?? [];
+      arr.push(row.value);
+      priorByBiomarker.set(row.biomarkerName, arr);
+    }
 
     const events: {
       sessionId: number;
@@ -81,48 +108,39 @@ export async function detectChangeEvents(sessionId: number): Promise<void> {
           magnitude: change,
         });
       } else if (absChange >= 10) {
-        const eventType = change > 0 ? "significant_increase" : "significant_decrease";
-        const verb = change < 0 ? "improved" : "increased";
         const qualifier =
           curr.biomarkerName.toLowerCase().includes("cholesterol") ||
           curr.biomarkerName.toLowerCase().includes("triglyceride") ||
           curr.biomarkerName.toLowerCase().includes("glucose")
-            ? change < 0
-              ? "improved"
-              : "increased"
+            ? change < 0 ? "improved" : "increased"
             : direction;
         events.push({
           sessionId,
           biomarkerName: curr.biomarkerName,
-          eventType,
+          eventType: change > 0 ? "significant_increase" : "significant_decrease",
           description: `${curr.biomarkerName} ${qualifier} ${absChange}% since last test (${fmt(prev.value)} → ${fmt(curr.value)} ${unit})`,
           magnitude: change,
         });
       }
 
-      const trend = trendMap.get(curr.biomarkerName);
-      if (trend && absChange >= 5 && trend.slope !== 0) {
-        // Use the stored slope (computed from all prior sessions) to determine
-        // the established trend direction, then compare against this session's
-        // actual delta to detect a genuine reversal.
-        const priorTrendUp = trend.slope > 0;   // was trending upward
-        const priorTrendDown = trend.slope < 0; // was trending downward
-        const nowMovingDown = change < -5;
-        const nowMovingUp = change > 5;
-
-        const isReversal = (priorTrendUp && nowMovingDown) || (priorTrendDown && nowMovingUp);
+      // Trend reversal: compare slope computed from prior sessions only (excluding current)
+      // against the direction of this session's change.
+      const priorValues = priorByBiomarker.get(curr.biomarkerName) ?? [];
+      if (priorValues.length >= 2 && absChange >= 5) {
+        const priorSlope = linearSlope(priorValues);
+        const isReversal =
+          (priorSlope > 0 && change < -5) ||
+          (priorSlope < 0 && change > 5);
 
         if (isReversal) {
-          const existingEvent = events.find(
-            (e) => e.biomarkerName === curr.biomarkerName
-          );
-          if (!existingEvent) {
-            const dirLabel = nowMovingDown ? "declined" : "rose";
+          const noEventYet = !events.find((e) => e.biomarkerName === curr.biomarkerName);
+          if (noEventYet) {
+            const dirLabel = change < 0 ? "declined" : "rose";
             events.push({
               sessionId,
               biomarkerName: curr.biomarkerName,
               eventType: "trend_reversal",
-              description: `${curr.biomarkerName} trend reversed — previously ${priorTrendUp ? "rising" : "falling"}, now ${dirLabel} ${absChange}% (${fmt(prev.value)} → ${fmt(curr.value)} ${unit})`,
+              description: `${curr.biomarkerName} trend reversed — previously ${priorSlope > 0 ? "rising" : "falling"}, now ${dirLabel} ${absChange}% (${fmt(prev.value)} → ${fmt(curr.value)} ${unit})`,
               magnitude: change,
             });
           }
