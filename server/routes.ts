@@ -454,8 +454,11 @@ Return ONLY valid JSON:
                 .limit(1)
             : [];
           const result = resultRows[0];
+          const cs = insight.confidenceScore ?? 0;
+          const confidenceLevel = cs >= 0.7 ? "high" : cs >= 0.4 ? "medium" : "low";
           return {
             ...insight,
+            confidenceLevel,
             value: result?.value ?? null,
             unit: result?.unit ?? null,
             status: result?.status ?? null,
