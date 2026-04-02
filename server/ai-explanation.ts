@@ -150,7 +150,10 @@ STRICT LANGUAGE RULES — every field MUST follow these:
     });
 
     return parsed;
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.message === "MODEL_FORMAT_ERROR") {
+      throw error;
+    }
     console.error("Error getting explanation for", biomarkerName, error);
     return null;
   }
