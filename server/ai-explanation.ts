@@ -92,7 +92,7 @@ export async function getOrCreateExplanation(
         ? `> ${result.referenceMin} ${result.unit}`
         : "not specified";
 
-    const prompt = `You are a health education assistant. Explain this biomarker result to a health-conscious adult.
+    const prompt = `You are a health education assistant. Explain this biomarker result to a health-conscious adult using strictly observational, educational language.
 
 Biomarker: ${biomarkerName}
 Current value: ${result.value} ${result.unit}
@@ -103,17 +103,20 @@ Health system: ${systemCategory}
 
 Respond ONLY with a JSON object in this exact format (no markdown, no extra text):
 {
-  "summary": "2-3 sentence plain-language explanation of what this biomarker measures and what this value means",
-  "contributing_factors": ["factor 1", "factor 2", "factor 3"],
-  "lifestyle_considerations": ["consideration 1", "consideration 2", "consideration 3"],
-  "monitoring_note": "1 sentence about how often to monitor and what to watch for"
+  "summary": "2-3 sentence plain-language explanation of what this biomarker measures and what this value may indicate. Use 'may be associated with' or 'may indicate' framing.",
+  "contributing_factors": ["factor 1 using 'is associated with' or 'may relate to' phrasing", "factor 2", "factor 3"],
+  "lifestyle_considerations": ["general lifestyle factor 1 (not a specific supplement or dose)", "factor 2", "factor 3"],
+  "monitoring_note": "1 sentence about monitoring frequency using 'may be worth' or 'could be helpful' phrasing"
 }
 
-Rules:
-- Do NOT provide medical dosing advice or prescriptions
-- Do NOT recommend specific medications
-- Keep language accessible and non-alarmist
-- Focus on education and general wellness`;
+STRICT LANGUAGE RULES — every field MUST follow these:
+1. NEVER mention supplements, vitamins, herbs, or specific nutritional products by name
+2. NEVER provide dosage, dose amounts, or treatment recommendations
+3. NEVER use the words: diagnose, diagnosis, treat, treatment, medication, prescription, supplement, dose, mg, IU, mcg
+4. NEVER use directive phrases: "you should take", "recommended dose", "take X", "start taking", "stop taking"
+5. USE phrases like: "may be associated with", "may indicate", "could suggest", "is often related to", "may be worth discussing with a healthcare provider"
+6. KEEP language educational and observational — describe patterns, not prescriptions
+7. Do NOT name specific medical conditions as personal diagnoses — only as educational population-level context`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",

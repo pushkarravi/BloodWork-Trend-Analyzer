@@ -132,6 +132,28 @@ export const biomarkerExplanations = pgTable("biomarker_explanations", {
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
+export const changeEvents = pgTable("change_events", {
+  id: serial("id").primaryKey(),
+  sessionId: integer("session_id")
+    .notNull()
+    .references(() => bloodTestSessions.id, { onDelete: "cascade" }),
+  biomarkerName: text("biomarker_name").notNull(),
+  eventType: text("event_type").notNull(),
+  description: text("description").notNull(),
+  magnitude: real("magnitude"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const healthStories = pgTable("health_stories", {
+  id: serial("id").primaryKey(),
+  sessionId: integer("session_id")
+    .notNull()
+    .unique()
+    .references(() => bloodTestSessions.id, { onDelete: "cascade" }),
+  narrative: text("narrative").notNull(),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
 export const insertUserSchema = createInsertSchema(users).pick({
   username: true,
   password: true,
@@ -186,3 +208,5 @@ export type SystemScore = typeof systemScores.$inferSelect;
 export type InsightScore = typeof insightScores.$inferSelect;
 export type BiomarkerExplanation = typeof biomarkerExplanations.$inferSelect;
 export type PersonalBaseline = typeof personalBaselines.$inferSelect;
+export type ChangeEvent = typeof changeEvents.$inferSelect;
+export type HealthStory = typeof healthStories.$inferSelect;

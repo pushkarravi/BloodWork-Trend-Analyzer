@@ -85,6 +85,17 @@ export default function DashboardScreen() {
     queryKey: ["/api/trends"],
   });
 
+  const { data: healthStoryData, isLoading: storyLoading } = useQuery<{ narrative: string }>({
+    queryKey: ["/api/health-story"],
+    enabled: true,
+    retry: 1,
+  });
+
+  const { data: changeEventsList } = useQuery<any[]>({
+    queryKey: ["/api/change-events"],
+    retry: 1,
+  });
+
   const trendMap = useMemo(() => {
     const map = new Map<string, any>();
     if (trends) {
@@ -185,6 +196,27 @@ export default function DashboardScreen() {
         </Pressable>
       </View>
 
+      {(storyLoading || healthStoryData) && (
+        <View style={styles.storyCard}>
+          <View style={styles.storyHeader}>
+            <Ionicons name="sparkles" size={15} color={Colors.primary} />
+            <Text style={styles.storyHeaderText}>Health Story</Text>
+            <View style={styles.aiBadge}>
+              <Text style={styles.aiBadgeText}>AI</Text>
+            </View>
+          </View>
+          {storyLoading ? (
+            <>
+              <View style={styles.skeletonLine} />
+              <View style={[styles.skeletonLine, { width: "90%" }]} />
+              <View style={[styles.skeletonLine, { width: "75%" }]} />
+            </>
+          ) : (
+            <Text style={styles.storyText}>{healthStoryData?.narrative}</Text>
+          )}
+        </View>
+      )}
+
       {!hasData ? (
         <View style={styles.emptyState}>
           <View style={styles.emptyIcon}>
@@ -224,6 +256,43 @@ export default function DashboardScreen() {
               <Text style={[styles.summaryLabel, { color: "#EF5350" }]}>Critical</Text>
             </View>
           </View>
+
+          {changeEventsList && changeEventsList.length > 0 && (
+            <View style={styles.updatesCard}>
+              <View style={styles.updatesHeader}>
+                <Ionicons name="flash" size={15} color="#FF9800" />
+                <Text style={styles.updatesTitle}>Updates</Text>
+              </View>
+              {changeEventsList.slice(0, 5).map((evt: any) => {
+                const isPositive =
+                  evt.eventType === "threshold_returned" ||
+                  evt.eventType === "significant_decrease";
+                const isNegative =
+                  evt.eventType === "threshold_crossed_high" ||
+                  evt.eventType === "threshold_crossed_low" ||
+                  evt.eventType === "significant_increase";
+                const iconName: "trending-up" | "trending-down" | "checkmark-circle" | "swap-horizontal" | "ellipse" =
+                  evt.eventType === "threshold_returned"
+                    ? "checkmark-circle"
+                    : evt.eventType === "trend_reversal"
+                      ? "swap-horizontal"
+                      : evt.eventType === "significant_decrease" || evt.eventType === "threshold_crossed_low"
+                        ? "trending-down"
+                        : "trending-up";
+                const iconColor = isPositive
+                  ? Colors.statusGreen
+                  : isNegative
+                    ? "#FF9800"
+                    : Colors.textTertiary;
+                return (
+                  <View key={evt.id} style={styles.eventRow}>
+                    <Ionicons name={iconName} size={16} color={iconColor} style={{ marginRight: 10 }} />
+                    <Text style={styles.eventText}>{evt.description}</Text>
+                  </View>
+                );
+              })}
+            </View>
+          )}
 
           {outOfRange.length > 0 && (
             <CollapsibleSection
@@ -611,5 +680,88 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.textTertiary,
     marginTop: 2,
+  },
+  storyCard: {
+    backgroundColor: Colors.card,
+    borderRadius: 16,
+    padding: 16,
+    marginHorizontal: 20,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: Colors.primary + "25",
+  },
+  storyHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 10,
+  },
+  storyHeaderText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "600" as const,
+    color: Colors.primary,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.5,
+  },
+  aiBadge: {
+    backgroundColor: Colors.primary + "18",
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  aiBadgeText: {
+    fontSize: 10,
+    fontWeight: "700" as const,
+    color: Colors.primary,
+    letterSpacing: 0.5,
+  },
+  storyText: {
+    fontSize: 14,
+    color: Colors.text,
+    lineHeight: 21,
+  },
+  skeletonLine: {
+    height: 12,
+    borderRadius: 6,
+    backgroundColor: Colors.cardBorder,
+    marginBottom: 8,
+    width: "100%",
+  },
+  updatesCard: {
+    backgroundColor: Colors.card,
+    borderRadius: 14,
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    marginHorizontal: 20,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+  },
+  updatesHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 10,
+  },
+  updatesTitle: {
+    fontSize: 13,
+    fontWeight: "700" as const,
+    color: Colors.text,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.5,
+  },
+  eventRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    paddingVertical: 7,
+    borderTopWidth: 1,
+    borderTopColor: Colors.cardBorder,
+  },
+  eventText: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.textSecondary,
+    lineHeight: 18,
   },
 });

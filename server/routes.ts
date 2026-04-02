@@ -9,9 +9,11 @@ import { calculateTrends } from "./trend-engine";
 import { computeSystemScores } from "./system-scores";
 import { computeRiskScores } from "./risk-scores";
 import { computeBaselines, detectOutliers } from "./baselines";
+import { detectChangeEvents } from "./change-events";
+import { generateHealthStory, getLatestHealthStory } from "./health-story";
 import { getOrCreateExplanation, getSystemCategory } from "./ai-explanation";
 import { db } from "./db";
-import { trendSnapshots, insightScores, systemScores, bloodTestResults } from "@shared/schema";
+import { trendSnapshots, insightScores, systemScores, bloodTestResults, changeEvents } from "@shared/schema";
 import { eq, sql } from "drizzle-orm";
 
 const ai = new GoogleGenAI({
@@ -106,8 +108,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await computeBaselines(session.id);
       await detectOutliers(session.id);
       await computeBaselines();
+      await detectChangeEvents(session.id);
       await computeSystemScores();
       await computeRiskScores();
+      generateHealthStory(session.id).catch((e) =>
+        console.error("Health story generation failed:", e)
+      );
 
       const allResults = await storage.getResultsBySession(session.id);
       res.status(201).json({ ...session, results: allResults });
@@ -474,6 +480,33 @@ Return ONLY valid JSON:
     } catch (error) {
       console.error("Error fetching insights:", error);
       res.status(500).json({ error: "Failed to fetch insights" });
+    }
+  });
+
+  app.get("/api/change-events", async (_req: Request, res: Response) => {
+    try {
+      const events = await db
+        .select()
+        .from(changeEvents)
+        .orderBy(sql`created_at DESC`)
+        .limit(10);
+      res.json(events);
+    } catch (error) {
+      console.error("Error fetching change events:", error);
+      res.status(500).json({ error: "Failed to fetch change events" });
+    }
+  });
+
+  app.get("/api/health-story", async (_req: Request, res: Response) => {
+    try {
+      const narrative = await getLatestHealthStory();
+      if (!narrative) {
+        return res.status(404).json({ error: "No health story available yet" });
+      }
+      res.json({ narrative });
+    } catch (error) {
+      console.error("Error fetching health story:", error);
+      res.status(500).json({ error: "Failed to fetch health story" });
     }
   });
 
