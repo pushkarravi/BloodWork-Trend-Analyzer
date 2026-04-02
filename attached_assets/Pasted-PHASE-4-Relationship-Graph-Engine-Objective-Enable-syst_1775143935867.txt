@@ -1,0 +1,123 @@
+PHASE 4 — Relationship Graph Engine
+Objective
+
+Enable system-level intelligence.
+
+Step 4.1 — Add Relationship Table
+Prompt:
+Create table biomarker_relationships:
+
+id (uuid, pk)
+source_biomarker (text)
+target_biomarker (text)
+relationship_type (text)
+weight (numeric)
+
+Seed:
+Triglycerides → HDL (inverse_correlation, 0.8)
+Triglycerides → Insulin Resistance (correlation, 0.7)
+LDL → Cardiovascular Risk (impact, 0.9)
+HbA1c → Cardiovascular Risk (impact, 0.8)
+Step 4.2 — Build System Score Engine
+Prompt:
+Create computeSystemScores(user_id).
+
+Logic:
+- Group biomarkers into:
+   Cardiometabolic
+   Glycemic
+   Inflammatory
+- For each group:
+   score = weighted average of deviation_from_optimal
+- Store in new table system_scores.
+PHASE 5 — Risk Scoring + Prioritization
+Objective
+
+Rank insights.
+
+Step 5.1 — Add Insight Score Table
+Prompt:
+Create table insight_scores:
+
+id (uuid, pk)
+user_id (uuid)
+biomarker_id (uuid)
+risk_score (numeric)
+rank (int)
+created_at (timestamp)
+Step 5.2 — Risk Calculation Logic
+Prompt:
+Create computeRiskScores(user_id).
+
+For each biomarker:
+
+risk_score =
+  (absolute_deviation_from_optimal * 0.5)
++ (abs(trend_slope) * 0.3)
++ (relationship_weight_avg * 0.2)
+
+Sort descending.
+Assign rank.
+Save top 5.
+
+Expose API:
+GET /users/:id/insights
+
+PHASE 6 — Guardrailed AI Explanation
+Objective
+
+Use Gemini safely.
+
+Step 6.1 — Structured Prompt Template
+Prompt:
+Create Gemini explanation service.
+
+Input:
+- biomarker name
+- current value
+- reference range
+- trend classification
+- system category
+
+Output must be JSON:
+{
+  summary: string,
+  contributing_factors: string[],
+  lifestyle_considerations: string[],
+  monitoring_note: string
+}
+
+Reject non-JSON responses.
+Do not allow medical dosing advice.
+Step 6.2 — Cache AI Output
+Prompt:
+Store Gemini output in table biomarker_explanations:
+
+user_id
+biomarker_id
+session_id
+json_output
+created_at
+
+Only regenerate if session changes.
+PHASE 7 — Frontend Enhancements (Expo)
+Step 7.1 — Update Biomarker Detail Screen
+
+Prompt:
+
+Add:
+- Trend badge (Improving/Stable/Worsening)
+- System category label
+- Risk score indicator
+- Expandable "Why this matters" section
+Step 7.2 — Add Insights Tab
+
+Prompt:
+
+Create new tab "Insights".
+
+Display:
+Top 3 prioritized biomarkers.
+System scores.
+Trend direction arrows.
+Tap → open explanation screen.
