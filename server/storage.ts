@@ -129,6 +129,9 @@ export class DatabaseStorage implements IStorage {
         normalizedValue: bloodTestResults.normalizedValue,
         normalizedUnit: bloodTestResults.normalizedUnit,
         canonicalBiomarkerId: bloodTestResults.canonicalBiomarkerId,
+        isDerived: bloodTestResults.isDerived,
+        outlierFlag: bloodTestResults.outlierFlag,
+        outlierConfirmed: bloodTestResults.outlierConfirmed,
         createdAt: bloodTestResults.createdAt,
         testDate: bloodTestSessions.testDate,
       })
@@ -159,6 +162,9 @@ export class DatabaseStorage implements IStorage {
         normalizedValue: bloodTestResults.normalizedValue,
         normalizedUnit: bloodTestResults.normalizedUnit,
         canonicalBiomarkerId: bloodTestResults.canonicalBiomarkerId,
+        isDerived: bloodTestResults.isDerived,
+        outlierFlag: bloodTestResults.outlierFlag,
+        outlierConfirmed: bloodTestResults.outlierConfirmed,
         createdAt: bloodTestResults.createdAt,
         testDate: bloodTestSessions.testDate,
       })

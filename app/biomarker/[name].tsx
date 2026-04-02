@@ -145,6 +145,20 @@ export default function BiomarkerDetailScreen() {
         )}
         {latest && <StatusBadge status={latest.status} />}
 
+        {latest?.outlierFlag && (
+          <View style={styles.heroBanner}>
+            <Ionicons name="warning-outline" size={15} color="#E65100" />
+            <Text style={styles.heroBannerText}>Possible anomaly — significantly different from your baseline</Text>
+            <Pressable
+              onPress={() => confirmOutlierMutation.mutate(latest.id)}
+              style={styles.heroBannerButton}
+              disabled={confirmOutlierMutation.isPending}
+            >
+              <Text style={styles.heroBannerButtonText}>Confirm</Text>
+            </Pressable>
+          </View>
+        )}
+
         <View style={styles.metaRow}>
           {thisInsight?.systemCategory && (
             <View style={styles.categoryPill}>
@@ -327,6 +341,17 @@ const styles = StyleSheet.create({
   legendRow: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 8 },
   legendDot: { width: 16, height: 10, borderRadius: 3 },
   legendText: { fontSize: 12, color: Colors.textTertiary },
+  heroBanner: {
+    flexDirection: "row", alignItems: "center", gap: 8,
+    backgroundColor: "#FFF8E1", borderRadius: 10, paddingHorizontal: 14, paddingVertical: 10,
+    marginTop: 12, marginHorizontal: 0,
+  },
+  heroBannerText: { flex: 1, fontSize: 12, color: "#E65100", lineHeight: 17 },
+  heroBannerButton: {
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 8,
+    backgroundColor: "#FFA726",
+  },
+  heroBannerButtonText: { fontSize: 12, fontWeight: "600" as const, color: "#fff" },
   outlierRow: {
     flexDirection: "row", alignItems: "center", gap: 6,
     backgroundColor: "#FFF8E1", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8,
