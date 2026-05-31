@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useState, useCallback } from "react";
 import {
   View,
   Text,
@@ -11,6 +11,7 @@ import {
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useFocusEffect } from "expo-router";
 import Colors from "@/constants/colors";
 import { TrendChart } from "@/components/TrendChart";
 import {
@@ -112,17 +113,23 @@ function HealthKitCardInner() {
     }
   }, [loadAll, setDeniedTiles]);
 
-  useEffect(() => {
-    (async () => {
-      const granted = await requestHealthKitPermissions();
-      setPermitted(granted);
-      if (granted) {
-        await loadAll();
-      } else {
-        setDeniedTiles();
-      }
-    })();
-  }, [loadAll, setDeniedTiles]);
+  useFocusEffect(
+    useCallback(() => {
+      let active = true;
+      (async () => {
+        setTiles((prev) => prev.map((t) => ({ ...t, loading: true })));
+        const granted = await requestHealthKitPermissions();
+        if (!active) return;
+        setPermitted(granted);
+        if (granted) {
+          await loadAll();
+        } else {
+          setDeniedTiles();
+        }
+      })();
+      return () => { active = false; };
+    }, [loadAll, setDeniedTiles])
+  );
 
   const openSparkline = useCallback(async (tile: TileData) => {
     if (!tile.latest?.available) return;
@@ -165,18 +172,16 @@ function HealthKitCardInner() {
       <View style={styles.tilesGrid}>
         {tiles.map((tile) => {
           const hasData = tile.latest?.available && tile.latest.value !== null;
-          const isDenied = !tile.loading && !hasData && permitted === false;
-          const isNoData = !tile.loading && !hasData && permitted === true;
+          const isUnavailable = !tile.loading && !hasData;
 
           return (
             <Pressable
               key={tile.metric}
               style={({ pressed }) => [
                 styles.tile,
-                pressed && hasData && { opacity: 0.75 },
+                pressed && (hasData || isUnavailable) && { opacity: 0.75 },
               ]}
-              onPress={hasData ? () => openSparkline(tile) : isDenied ? reconnect : undefined}
-              disabled={!hasData && !isDenied}
+              onPress={hasData ? () => openSparkline(tile) : isUnavailable ? reconnect : undefined}
             >
               <View style={[styles.tileIconWrap, { backgroundColor: tile.iconColor + "18" }]}>
                 <Ionicons name={tile.icon} size={18} color={tile.iconColor} />
@@ -193,12 +198,13 @@ function HealthKitCardInner() {
                   )}
                   <Ionicons name="chevron-forward" size={10} color={Colors.textTertiary} style={{ marginTop: 2 }} />
                 </>
-              ) : isDenied ? (
-                <View style={styles.connectTileBtn}>
-                  <Text style={styles.connectTileBtnText}>Connect</Text>
-                </View>
               ) : (
-                <Text style={styles.tileNA}>{isNoData ? "No data" : "Not available"}</Text>
+                <>
+                  <Text style={styles.tileNA}>Not available</Text>
+                  <View style={styles.connectTileBtn}>
+                    <Text style={styles.connectTileBtnText}>Connect</Text>
+                  </View>
+                </>
               )}
             </Pressable>
           );
