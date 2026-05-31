@@ -48,16 +48,40 @@ export function HealthKitCard() {
   return <HealthKitCardInner />;
 }
 
+const INITIAL_TILES: TileData[] = [
+  { metric: "weight", label: "Weight", icon: "barbell-outline", iconColor: "#1B5E3F", latest: null, loading: true },
+  { metric: "restingHR", label: "Resting HR", icon: "heart-outline", iconColor: "#EF5350", latest: null, loading: true },
+  { metric: "sleep", label: "Sleep", icon: "moon-outline", iconColor: "#5C6BC0", latest: null, loading: true },
+  { metric: "walkingDistance", label: "Walking", icon: "walk-outline", iconColor: "#FF9800", latest: null, loading: true },
+];
+
+const DEFAULT_UNITS: Record<HKMetric, string> = {
+  weight: "lb",
+  restingHR: "bpm",
+  sleep: "hrs",
+  walkingDistance: "mi",
+};
+
 function HealthKitCardInner() {
   const insets = useSafeAreaInsets();
   const [permitted, setPermitted] = useState<boolean | null>(null);
-  const [tiles, setTiles] = useState<TileData[]>([
-    { metric: "weight", label: "Weight", icon: "barbell-outline", iconColor: "#1B5E3F", latest: null, loading: true },
-    { metric: "restingHR", label: "Resting HR", icon: "heart-outline", iconColor: "#EF5350", latest: null, loading: true },
-    { metric: "sleep", label: "Sleep", icon: "moon-outline", iconColor: "#5C6BC0", latest: null, loading: true },
-    { metric: "walkingDistance", label: "Walking", icon: "walk-outline", iconColor: "#FF9800", latest: null, loading: true },
-  ]);
   const [sparkline, setSparkline] = useState<SparklineModal | null>(null);
+  const [tiles, setTiles] = useState<TileData[]>(INITIAL_TILES);
+
+  const setDeniedTiles = useCallback(() => {
+    setTiles((prev) =>
+      prev.map((t) => ({
+        ...t,
+        loading: false,
+        latest: {
+          value: null,
+          unit: t.latest?.unit ?? DEFAULT_UNITS[t.metric],
+          date: null,
+          available: false,
+        },
+      }))
+    );
+  }, []);
 
   const loadAll = useCallback(async () => {
     const [w, hr, sl, wd] = await Promise.all([
@@ -77,22 +101,28 @@ function HealthKitCardInner() {
     );
   }, []);
 
+  const reconnect = useCallback(async () => {
+    setTiles((prev) => prev.map((t) => ({ ...t, loading: true })));
+    const granted = await requestHealthKitPermissions();
+    setPermitted(granted);
+    if (granted) {
+      await loadAll();
+    } else {
+      setDeniedTiles();
+    }
+  }, [loadAll, setDeniedTiles]);
+
   useEffect(() => {
     (async () => {
       const granted = await requestHealthKitPermissions();
       setPermitted(granted);
-      if (granted) await loadAll();
-      else {
-        setTiles((prev) =>
-          prev.map((t) => ({
-            ...t,
-            loading: false,
-            latest: { value: null, unit: t.metric === "weight" ? "lb" : t.metric === "restingHR" ? "bpm" : t.metric === "sleep" ? "hrs" : "mi", date: null, available: false },
-          }))
-        );
+      if (granted) {
+        await loadAll();
+      } else {
+        setDeniedTiles();
       }
     })();
-  }, [loadAll]);
+  }, [loadAll, setDeniedTiles]);
 
   const openSparkline = useCallback(async (tile: TileData) => {
     if (!tile.latest?.available) return;
@@ -130,23 +160,14 @@ function HealthKitCardInner() {
           <Ionicons name="heart-circle-outline" size={16} color={Colors.primary} />
           <Text style={styles.cardHeaderText}>Apple Health</Text>
         </View>
-        {permitted === false && (
-          <Pressable
-            onPress={async () => {
-              const granted = await requestHealthKitPermissions();
-              setPermitted(granted);
-              if (granted) await loadAll();
-            }}
-            style={styles.connectBtn}
-          >
-            <Text style={styles.connectBtnText}>Connect</Text>
-          </Pressable>
-        )}
       </View>
 
       <View style={styles.tilesGrid}>
         {tiles.map((tile) => {
           const hasData = tile.latest?.available && tile.latest.value !== null;
+          const isDenied = !tile.loading && !hasData && permitted === false;
+          const isNoData = !tile.loading && !hasData && permitted === true;
+
           return (
             <Pressable
               key={tile.metric}
@@ -154,8 +175,8 @@ function HealthKitCardInner() {
                 styles.tile,
                 pressed && hasData && { opacity: 0.75 },
               ]}
-              onPress={() => openSparkline(tile)}
-              disabled={!hasData}
+              onPress={hasData ? () => openSparkline(tile) : isDenied ? reconnect : undefined}
+              disabled={!hasData && !isDenied}
             >
               <View style={[styles.tileIconWrap, { backgroundColor: tile.iconColor + "18" }]}>
                 <Ionicons name={tile.icon} size={18} color={tile.iconColor} />
@@ -172,8 +193,12 @@ function HealthKitCardInner() {
                   )}
                   <Ionicons name="chevron-forward" size={10} color={Colors.textTertiary} style={{ marginTop: 2 }} />
                 </>
+              ) : isDenied ? (
+                <View style={styles.connectTileBtn}>
+                  <Text style={styles.connectTileBtnText}>Connect</Text>
+                </View>
               ) : (
-                <Text style={styles.tileNA}>Not available</Text>
+                <Text style={styles.tileNA}>{isNoData ? "No data" : "Not available"}</Text>
               )}
             </Pressable>
           );
@@ -251,14 +276,16 @@ const styles = StyleSheet.create({
     textTransform: "uppercase" as const,
     letterSpacing: 0.5,
   },
-  connectBtn: {
+  connectTileBtn: {
+    marginTop: 8,
     backgroundColor: Colors.primary,
     borderRadius: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     paddingVertical: 5,
+    alignSelf: "flex-start" as const,
   },
-  connectBtnText: {
-    fontSize: 12,
+  connectTileBtnText: {
+    fontSize: 11,
     fontWeight: "600" as const,
     color: Colors.textInverse,
   },

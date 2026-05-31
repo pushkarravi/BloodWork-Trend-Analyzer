@@ -44,13 +44,18 @@ function getHKModule(): any | null {
 export async function requestHealthKitPermissions(): Promise<boolean> {
   const hk = getHKModule();
   if (!hk) return false;
+  // Reset state before every attempt so retries work after denial
+  initError = false;
+  initialized = false;
   return new Promise((resolve) => {
     hk.initHealthKit(PERMISSIONS, (err: string | null) => {
       if (err) {
         initError = true;
+        initialized = false;
         resolve(false);
       } else {
         initialized = true;
+        initError = false;
         resolve(true);
       }
     });
