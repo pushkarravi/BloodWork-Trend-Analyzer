@@ -17,6 +17,7 @@ import { router } from "expo-router";
 import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 import { getStatusColor } from "@/components/StatusBadge";
+import { HealthKitCard } from "@/components/HealthKitCard";
 
 if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -216,6 +217,8 @@ export default function DashboardScreen() {
           )}
         </View>
       )}
+
+      <HealthKitCard />
 
       {!hasData ? (
         <View style={styles.emptyState}>
