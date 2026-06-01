@@ -22,12 +22,16 @@ import Colors from "@/constants/colors";
 import { StatusBadge, getStatusColor } from "@/components/StatusBadge";
 import { TrendChart, OverlaySeries } from "@/components/TrendChart";
 import { getBiomarkerByName } from "@/constants/biomarkers";
+import { ConfidenceBadge } from "@/components/ConfidenceBadge";
+import { MedicalDisclaimer } from "@/components/MedicalDisclaimer";
 
 type ExplanationData = {
   summary: string;
   contributing_factors: string[];
   lifestyle_considerations: string[];
   monitoring_note: string;
+  confidence?: "high" | "medium" | "low";
+  confidenceReason?: string;
 };
 
 type InsightItem = {
@@ -67,6 +71,7 @@ export default function BiomarkerDetailScreen() {
     data: explanation,
     isLoading: explanationLoading,
     isError: explanationError,
+    refetch: refetchExplanation,
   } = useQuery<ExplanationData>({
     queryKey: ["/api/biomarker-explanation", name],
     enabled: !!name && explanationExpanded,
@@ -438,7 +443,13 @@ export default function BiomarkerDetailScreen() {
                 <Text style={styles.whyLoadingText}>Generating explanation...</Text>
               </View>
             ) : explanationError || !explanation ? (
-              <Text style={styles.whyError}>Unable to load explanation. Tap to retry.</Text>
+              <Pressable
+                style={styles.whyRetry}
+                onPress={(e) => { e.stopPropagation(); refetchExplanation(); }}
+              >
+                <Ionicons name="cloud-offline-outline" size={18} color={Colors.textTertiary} />
+                <Text style={styles.whyRetryText}>AI unavailable — tap to retry</Text>
+              </Pressable>
             ) : (
               <View style={styles.whyContent}>
                 <Text style={styles.whySummary}>{explanation.summary}</Text>
@@ -463,6 +474,12 @@ export default function BiomarkerDetailScreen() {
                   <Ionicons name="time-outline" size={14} color={Colors.textSecondary} />
                   <Text style={styles.whyNoteText}>{explanation.monitoring_note}</Text>
                 </View>
+
+                <ConfidenceBadge
+                  level={explanation.confidence ?? "medium"}
+                  reason={explanation.confidenceReason}
+                />
+                <MedicalDisclaimer />
               </View>
             )
           )}
@@ -607,6 +624,8 @@ const styles = StyleSheet.create({
   whyLoading: { flexDirection: "row", alignItems: "center", gap: 10, marginTop: 14 },
   whyLoadingText: { fontSize: 14, color: Colors.textSecondary },
   whyError: { fontSize: 14, color: Colors.statusRed, marginTop: 10 },
+  whyRetry: { flexDirection: "row", alignItems: "center", gap: 8, marginTop: 14, paddingVertical: 4 },
+  whyRetryText: { fontSize: 13, color: Colors.textTertiary, fontStyle: "italic" as const },
   emptyText: { fontSize: 14, color: Colors.textTertiary },
   historyRow: {
     flexDirection: "row", alignItems: "center", backgroundColor: Colors.card,

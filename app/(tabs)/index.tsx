@@ -12,13 +12,15 @@ import {
   UIManager,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
 import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 import { getStatusColor } from "@/components/StatusBadge";
 import { HealthKitCard } from "@/components/HealthKitCard";
 import ExportBackupSheet from "@/components/ExportBackupSheet";
+import { ConfidenceBadge } from "@/components/ConfidenceBadge";
+import { MedicalDisclaimer } from "@/components/MedicalDisclaimer";
 
 if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -88,7 +90,14 @@ export default function DashboardScreen() {
     queryKey: ["/api/trends"],
   });
 
-  const { data: healthStoryData, isLoading: storyLoading } = useQuery<{ narrative: string }>({
+  const queryClient = useQueryClient();
+
+  const {
+    data: healthStoryData,
+    isLoading: storyLoading,
+    isError: storyError,
+    refetch: refetchStory,
+  } = useQuery<{ narrative: string; confidence: "high" | "medium" | "low"; confidenceReason: string }>({
     queryKey: ["/api/health-story"],
     enabled: true,
     retry: 1,
@@ -220,7 +229,7 @@ export default function DashboardScreen() {
         onClose={() => setExportSheetVisible(false)}
       />
 
-      {(storyLoading || healthStoryData) && (
+      {(storyLoading || healthStoryData || storyError) && (
         <View style={styles.storyCard}>
           <View style={styles.storyHeader}>
             <Ionicons name="sparkles" size={15} color={Colors.primary} />
@@ -235,8 +244,33 @@ export default function DashboardScreen() {
               <View style={[styles.skeletonLine, { width: "90%" }]} />
               <View style={[styles.skeletonLine, { width: "75%" }]} />
             </>
+          ) : storyError ? (
+            <Pressable
+              style={styles.storyUnavailable}
+              onPress={() => refetchStory()}
+            >
+              <Ionicons name="cloud-offline-outline" size={20} color={Colors.textTertiary} />
+              <Text style={styles.storyUnavailableText}>AI unavailable — tap to retry</Text>
+            </Pressable>
           ) : (
-            <Text style={styles.storyText}>{healthStoryData?.narrative}</Text>
+            <>
+              <Text style={styles.storyText}>{healthStoryData?.narrative}</Text>
+              {healthStoryData?.confidence === "low" && (
+                <View style={styles.storyDisclaimer}>
+                  <Ionicons name="alert-circle-outline" size={13} color={Colors.statusYellow} />
+                  <Text style={styles.storyDisclaimerText}>
+                    This is a general summary only. Consult your healthcare provider before making changes.
+                  </Text>
+                </View>
+              )}
+              {healthStoryData && (
+                <ConfidenceBadge
+                  level={healthStoryData.confidence}
+                  reason={healthStoryData.confidenceReason}
+                />
+              )}
+              <MedicalDisclaimer />
+            </>
           )}
         </View>
       )}
@@ -759,6 +793,32 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: Colors.text,
     lineHeight: 21,
+  },
+  storyUnavailable: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingVertical: 8,
+  },
+  storyUnavailableText: {
+    fontSize: 13,
+    color: Colors.textTertiary,
+    fontStyle: "italic" as const,
+  },
+  storyDisclaimer: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 5,
+    marginTop: 8,
+    backgroundColor: Colors.warningBg,
+    borderRadius: 8,
+    padding: 8,
+  },
+  storyDisclaimerText: {
+    flex: 1,
+    fontSize: 12,
+    color: "#E65100",
+    lineHeight: 17,
   },
   skeletonLine: {
     height: 12,

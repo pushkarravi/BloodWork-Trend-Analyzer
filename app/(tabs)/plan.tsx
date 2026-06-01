@@ -15,11 +15,23 @@ import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { apiRequest } from "@/lib/query-client";
+import { ConfidenceBadge } from "@/components/ConfidenceBadge";
+import { MedicalDisclaimer } from "@/components/MedicalDisclaimer";
 
 interface CustomNote {
   id: string;
   text: string;
   completed: boolean;
+}
+
+interface PlanItem {
+  title: string;
+  description: string;
+  category: string;
+  priority: string;
+  biomarkers: string[];
+  confidence?: "high" | "medium" | "low";
+  confidenceReason?: string;
 }
 
 const CATEGORY_ICONS: Record<string, { name: string; color: string; bg: string }> = {
@@ -37,7 +49,8 @@ export default function PlanScreen() {
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
 
-  const [plan, setPlan] = useState<any[]>([]);
+  const [plan, setPlan] = useState<PlanItem[]>([]);
+  const [planConfidence, setPlanConfidence] = useState<"high" | "medium" | "low" | null>(null);
   const [completedItems, setCompletedItems] = useState<Set<number>>(new Set());
   const [customNotes, setCustomNotes] = useState<CustomNote[]>([]);
   const [noteInput, setNoteInput] = useState("");
@@ -58,9 +71,13 @@ export default function PlanScreen() {
       });
       return res.json();
     },
-    onSuccess: (data) => {
+    onSuccess: (data: PlanItem[]) => {
       setPlan(data);
       setCompletedItems(new Set());
+      const levels = data.map((i) => i.confidence ?? "medium") as ("high" | "medium" | "low")[];
+      const hasLow = levels.some((c) => c === "low");
+      const hasMedium = levels.some((c) => c === "medium");
+      setPlanConfidence(hasLow ? "low" : hasMedium ? "medium" : levels.length > 0 ? "high" : "medium");
       if (Platform.OS !== "web") Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     },
   });
@@ -145,9 +162,14 @@ export default function PlanScreen() {
             <Text style={styles.noDataText}>Add blood work results first to generate a plan</Text>
           )}
           {generateMutation.isError && (
-            <Text style={styles.errorText}>
-              {(generateMutation.error as any)?.message || "Failed to generate plan"}
-            </Text>
+            <Pressable
+              style={styles.unavailableRow}
+              onPress={() => generateMutation.mutate()}
+              disabled={generateMutation.isPending || !results || results.length === 0}
+            >
+              <Ionicons name="cloud-offline-outline" size={18} color={Colors.textTertiary} />
+              <Text style={styles.unavailableText}>AI unavailable — tap to retry</Text>
+            </Pressable>
           )}
         </View>
       ) : (
@@ -163,11 +185,24 @@ export default function PlanScreen() {
             <Text style={styles.progressSubtext}>
               {totalCompleted} of {totalItems} completed
             </Text>
+            {planConfidence && (
+              <View style={styles.planConfidenceRow}>
+                <ConfidenceBadge level={planConfidence} />
+                {planConfidence === "low" && (
+                  <View style={styles.lowConfidenceWarning}>
+                    <Ionicons name="alert-circle-outline" size={13} color={Colors.statusYellow} />
+                    <Text style={styles.lowConfidenceText}>
+                      This is a general summary only. Consult your healthcare provider before making changes.
+                    </Text>
+                  </View>
+                )}
+              </View>
+            )}
           </View>
 
-          {plan.map((item: any, index: number) => {
+          {plan.map((item, index) => {
             const isComplete = completedItems.has(index);
-            const cat = CATEGORY_ICONS[item.category] || CATEGORY_ICONS.lifestyle;
+            const isLowConfidence = item.confidence === "low";
 
             return (
               <Pressable
@@ -191,16 +226,21 @@ export default function PlanScreen() {
                     <Text style={[styles.planItemTitle, isComplete && styles.planItemTitleComplete]}>
                       {item.title}
                     </Text>
-                    <View style={[styles.priorityBadge, {
-                      backgroundColor: item.priority === "high" ? Colors.criticalBg :
-                        item.priority === "medium" ? Colors.warningBg : Colors.successBg,
-                    }]}>
-                      <Text style={[styles.priorityText, {
-                        color: item.priority === "high" ? Colors.statusRed :
-                          item.priority === "medium" ? Colors.statusYellow : Colors.statusGreen,
+                    <View style={styles.planItemBadges}>
+                      {isLowConfidence && (
+                        <Ionicons name="alert-circle-outline" size={15} color={Colors.statusYellow} style={{ marginRight: 4 }} />
+                      )}
+                      <View style={[styles.priorityBadge, {
+                        backgroundColor: item.priority === "high" ? Colors.criticalBg :
+                          item.priority === "medium" ? Colors.warningBg : Colors.successBg,
                       }]}>
-                        {item.priority}
-                      </Text>
+                        <Text style={[styles.priorityText, {
+                          color: item.priority === "high" ? Colors.statusRed :
+                            item.priority === "medium" ? Colors.statusYellow : Colors.statusGreen,
+                        }]}>
+                          {item.priority}
+                        </Text>
+                      </View>
                     </View>
                   </View>
                   <Text style={[styles.planItemDesc, isComplete && styles.planItemDescComplete]}>
@@ -219,6 +259,8 @@ export default function PlanScreen() {
               </Pressable>
             );
           })}
+
+          <MedicalDisclaimer />
 
           <Pressable
             style={({ pressed }) => [styles.regenerateButton, pressed && { opacity: 0.7 }]}
@@ -338,6 +380,11 @@ const styles = StyleSheet.create({
   generateText: { color: Colors.textInverse, fontSize: 16, fontWeight: "600" as const },
   noDataText: { fontSize: 13, color: Colors.textTertiary, marginTop: 12 },
   errorText: { fontSize: 13, color: Colors.statusRed, marginTop: 12 },
+  unavailableRow: {
+    flexDirection: "row", alignItems: "center", gap: 8, marginTop: 12,
+    paddingVertical: 6,
+  },
+  unavailableText: { fontSize: 13, color: Colors.textTertiary, fontStyle: "italic" as const },
   progressCard: {
     backgroundColor: Colors.card, borderRadius: 16, padding: 18,
     marginHorizontal: 20, marginBottom: 20,
@@ -349,6 +396,12 @@ const styles = StyleSheet.create({
   progressTrack: { height: 6, backgroundColor: Colors.surfaceElevated, borderRadius: 3, overflow: "hidden" },
   progressFill: { height: 6, backgroundColor: Colors.primary, borderRadius: 3 },
   progressSubtext: { fontSize: 12, color: Colors.textTertiary, marginTop: 8 },
+  planConfidenceRow: { marginTop: 12, gap: 6 },
+  lowConfidenceWarning: {
+    flexDirection: "row", alignItems: "flex-start", gap: 5,
+    backgroundColor: Colors.warningBg, borderRadius: 8, padding: 8,
+  },
+  lowConfidenceText: { flex: 1, fontSize: 12, color: "#E65100", lineHeight: 17 },
   planItem: {
     flexDirection: "row", backgroundColor: Colors.card, borderRadius: 14,
     padding: 14, marginHorizontal: 20, marginBottom: 10,
@@ -367,6 +420,7 @@ const styles = StyleSheet.create({
   planItemTitleComplete: { textDecorationLine: "line-through" },
   planItemDesc: { fontSize: 13, color: Colors.textSecondary, lineHeight: 19, marginBottom: 8 },
   planItemDescComplete: { textDecorationLine: "line-through" },
+  planItemBadges: { flexDirection: "row", alignItems: "center" },
   priorityBadge: { paddingHorizontal: 8, paddingVertical: 2, borderRadius: 6 },
   priorityText: { fontSize: 10, fontWeight: "600" as const, textTransform: "uppercase" as const },
   biomarkerTags: { flexDirection: "row", flexWrap: "wrap", gap: 4 },

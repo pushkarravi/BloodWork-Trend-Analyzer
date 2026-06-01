@@ -16,6 +16,8 @@ export interface BiomarkerExplanationOutput {
   contributing_factors: string[];
   lifestyle_considerations: string[];
   monitoring_note: string;
+  confidence: "high" | "medium" | "low";
+  confidenceReason: string;
 }
 
 const SYSTEM_CATEGORY_MAP: Record<string, string> = {
@@ -60,7 +62,15 @@ export async function getOrCreateExplanation(
       .limit(1);
 
     if (existing.length > 0) {
-      return existing[0].jsonOutput as BiomarkerExplanationOutput;
+      const cached = existing[0].jsonOutput as any;
+      return {
+        summary: cached.summary,
+        contributing_factors: cached.contributing_factors,
+        lifestyle_considerations: cached.lifestyle_considerations,
+        monitoring_note: cached.monitoring_note,
+        confidence: (["high", "medium", "low"].includes(cached.confidence) ? cached.confidence : "medium") as "high" | "medium" | "low",
+        confidenceReason: cached.confidenceReason ?? "Based on available biomarker data.",
+      };
     }
 
     const resultRows = await db
@@ -112,7 +122,9 @@ Respond ONLY with a JSON object in this exact format (no markdown, no extra text
   "summary": "2-3 sentence plain-language explanation of what this biomarker measures and what this value may indicate. Use 'may be associated with' or 'may indicate' framing.",
   "contributing_factors": ["factor 1 using 'is associated with' or 'may relate to' phrasing", "factor 2", "factor 3"],
   "lifestyle_considerations": ["general lifestyle factor 1 (not a specific supplement or dose)", "factor 2", "factor 3"],
-  "monitoring_note": "1 sentence about monitoring frequency using 'may be worth' or 'could be helpful' phrasing"
+  "monitoring_note": "1 sentence about monitoring frequency using 'may be worth' or 'could be helpful' phrasing",
+  "confidence": "high" | "medium" | "low",
+  "confidenceReason": "One sentence explaining confidence — e.g. whether a reference range is available, how well-studied this biomarker is, data completeness."
 }
 
 STRICT LANGUAGE RULES — every field MUST follow these:
@@ -122,7 +134,12 @@ STRICT LANGUAGE RULES — every field MUST follow these:
 4. NEVER use directive phrases: "you should take", "recommended dose", "take X", "start taking", "stop taking"
 5. USE phrases like: "may be associated with", "may indicate", "could suggest", "is often related to", "may be worth discussing with a healthcare provider"
 6. KEEP language educational and observational — describe patterns, not prescriptions
-7. Do NOT name specific medical conditions as personal diagnoses — only as educational population-level context`;
+7. Do NOT name specific medical conditions as personal diagnoses — only as educational population-level context
+
+Confidence guidelines:
+- "high": well-established biomarker with a reference range, extensive research base
+- "medium": reference range available but limited trend data, or moderately studied biomarker
+- "low": no reference range available, rare biomarker, or highly context-dependent interpretation`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
@@ -147,6 +164,13 @@ STRICT LANGUAGE RULES — every field MUST follow these:
     if (!parsed.summary || !parsed.contributing_factors || !parsed.lifestyle_considerations || !parsed.monitoring_note) {
       console.error("Gemini JSON missing required fields for", biomarkerName);
       throw new Error("MODEL_FORMAT_ERROR");
+    }
+
+    if (!["high", "medium", "low"].includes(parsed.confidence)) {
+      parsed.confidence = "medium";
+    }
+    if (!parsed.confidenceReason) {
+      parsed.confidenceReason = "Based on available biomarker data.";
     }
 
     await db.insert(biomarkerExplanations).values({

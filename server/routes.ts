@@ -911,6 +911,8 @@ Create 5-8 practical daily lifestyle recommendations. Each recommendation should
 - The category: "nutrition", "exercise", "sleep", "lifestyle", "stress"
 - Priority: "high", "medium", "low"
 - Which biomarker(s) it addresses
+- A confidence level for this specific recommendation
+- A one-sentence confidence reason
 
 STRICT RULES — you MUST follow these without exception:
 1. Never recommend supplements, vitamins, or specific nutritional products
@@ -928,9 +930,16 @@ Return ONLY valid JSON array:
     "description": "string",
     "category": "string",
     "priority": "string",
-    "biomarkers": ["string"]
+    "biomarkers": ["string"],
+    "confidence": "high" | "medium" | "low",
+    "confidenceReason": "One sentence explaining confidence — e.g. how strongly this lifestyle factor is linked to the biomarker."
   }
-]`;
+]
+
+Confidence guidelines:
+- "high": strong, well-established link between lifestyle factor and biomarker
+- "medium": moderate evidence or indirect relationship
+- "low": limited evidence or highly individual variation`;
 
       const response = await ai.models.generateContent({
         model: "gemini-2.5-flash",
@@ -1112,11 +1121,11 @@ Return ONLY valid JSON:
 
   app.get("/api/health-story", async (req: Request, res: Response) => {
     try {
-      const narrative = await getLatestHealthStory(req.userId);
-      if (!narrative) {
+      const story = await getLatestHealthStory(req.userId);
+      if (!story) {
         return res.status(404).json({ error: "No health story available yet" });
       }
-      res.json({ narrative });
+      res.json(story);
     } catch (error) {
       console.error("Error fetching health story:", error);
       res.status(500).json({ error: "Failed to fetch health story" });

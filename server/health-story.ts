@@ -11,7 +11,32 @@ const ai = new GoogleGenAI({
   },
 });
 
-export async function generateHealthStory(sessionId: number): Promise<string | null> {
+export interface HealthStoryOutput {
+  narrative: string;
+  confidence: "high" | "medium" | "low";
+  confidenceReason: string;
+}
+
+function parseStoredStory(raw: string): HealthStoryOutput | null {
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed.narrative && typeof parsed.narrative === "string" && parsed.narrative.length > 0) {
+      return {
+        narrative: parsed.narrative,
+        confidence: (["high", "medium", "low"].includes(parsed.confidence) ? parsed.confidence : "medium") as "high" | "medium" | "low",
+        confidenceReason: parsed.confidenceReason ?? "Based on available biomarker data.",
+      };
+    }
+  } catch {
+    // Legacy plain-text narrative — confidence unknown
+    if (raw && raw.length > 0) {
+      return { narrative: raw, confidence: "medium", confidenceReason: "Generated from previously saved session data." };
+    }
+  }
+  return null;
+}
+
+export async function generateHealthStory(sessionId: number): Promise<HealthStoryOutput | null> {
   try {
     const existing = await db
       .select()
@@ -20,7 +45,7 @@ export async function generateHealthStory(sessionId: number): Promise<string | n
       .limit(1);
 
     if (existing.length > 0) {
-      return existing[0].narrative;
+      return parseStoredStory(existing[0].narrative);
     }
 
     const sessionRow = await db
@@ -89,7 +114,17 @@ STRICT RULES — you MUST follow these without exception:
 6. Keep language observational and educational — describe what the data shows, not what to do
 7. Do not mention specific medical conditions as diagnoses — only as educational context
 
-Respond ONLY with the narrative text. No JSON, no lists, no headers — just 2-3 plain sentences.`;
+Respond ONLY with a JSON object in this exact format (no markdown, no extra text):
+{
+  "narrative": "2-3 plain sentences of observational health narrative",
+  "confidence": "high" | "medium" | "low",
+  "confidenceReason": "One sentence explaining the confidence level — e.g. how many biomarkers are available, data completeness, etc."
+}
+
+Confidence guidelines:
+- "high": 3+ biomarkers with reference ranges, multiple system scores available
+- "medium": 1-2 biomarkers available or limited system scores
+- "low": No biomarkers with reference ranges, very limited data`;
 
     const response = await ai.models.generateContent({
       model: "gemini-2.5-flash",
@@ -98,44 +133,49 @@ Respond ONLY with the narrative text. No JSON, no lists, no headers — just 2-3
 
     const raw = (response.text ?? "").trim();
 
-    if (!raw || raw.length < 50) {
-      console.error("Health story too short or empty:", raw.length);
-      return null;
-    }
-    if (raw.startsWith("{") || raw.startsWith("[")) {
-      console.error("Health story returned unexpected JSON shape — rejecting");
-      return null;
-    }
-    if (raw.startsWith("-") || raw.startsWith("*") || raw.startsWith("#")) {
-      console.error("Health story returned list/markdown format — rejecting");
-      return null;
-    }
-    if (!raw.includes(".")) {
-      console.error("Health story contains no complete sentences — rejecting");
+    const jsonMatch = raw.match(/\{[\s\S]*\}/);
+    if (!jsonMatch) {
+      console.error("Health story did not return valid JSON");
       return null;
     }
 
-    const narrative = raw
-      .replace(/^```[a-z]*\n?/i, "")
-      .replace(/\n?```$/i, "")
-      .trim();
+    let parsed: { narrative: string; confidence: string; confidenceReason: string };
+    try {
+      parsed = JSON.parse(jsonMatch[0]);
+    } catch {
+      console.error("Health story JSON parse failed");
+      return null;
+    }
 
+    const narrative = (parsed.narrative ?? "").trim();
+
+    if (!narrative || narrative.length < 50) {
+      console.error("Health story narrative too short:", narrative.length);
+      return null;
+    }
+
+    const confidence = (["high", "medium", "low"].includes(parsed.confidence)
+      ? parsed.confidence
+      : "medium") as "high" | "medium" | "low";
+    const confidenceReason = (parsed.confidenceReason ?? "").trim() || "Based on available biomarker data.";
+
+    const storedValue = JSON.stringify({ narrative, confidence, confidenceReason });
     await db.insert(healthStories).values({
       sessionId,
-      narrative,
+      narrative: storedValue,
     }).onConflictDoUpdate({
       target: healthStories.sessionId,
-      set: { narrative },
+      set: { narrative: storedValue },
     });
 
-    return narrative;
+    return { narrative, confidence, confidenceReason };
   } catch (error) {
     console.error("Error generating health story:", error);
     return null;
   }
 }
 
-export async function getLatestHealthStory(userId: string): Promise<string | null> {
+export async function getLatestHealthStory(userId: string): Promise<HealthStoryOutput | null> {
   try {
     const latestSessionRow = await db
       .select({ id: bloodTestSessions.id })
@@ -153,7 +193,9 @@ export async function getLatestHealthStory(userId: string): Promise<string | nul
       .where(eq(healthStories.sessionId, latestSessionId))
       .limit(1);
 
-    if (story.length > 0) return story[0].narrative;
+    if (story.length > 0) {
+      return parseStoredStory(story[0].narrative);
+    }
 
     return generateHealthStory(latestSessionId);
   } catch (error) {
