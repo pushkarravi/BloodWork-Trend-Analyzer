@@ -1,11 +1,9 @@
 import { isLiquidGlassAvailable } from "expo-glass-effect";
-import { Tabs } from "expo-router";
+import { Tabs, router } from "expo-router";
 import { NativeTabs, Icon, Label } from "expo-router/unstable-native-tabs";
 import { BlurView } from "expo-blur";
-import { SymbolView } from "expo-symbols";
-import { Platform, StyleSheet, useColorScheme, View } from "react-native";
+import { Platform, StyleSheet, useColorScheme, View, Pressable } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import React from "react";
 
 import Colors from "@/constants/colors";
@@ -46,14 +44,12 @@ function ClassicTabLayout() {
   const isDark = colorScheme === "dark";
   const isWeb = Platform.OS === "web";
   const isIOS = Platform.OS === "ios";
-  const safeAreaInsets = useSafeAreaInsets();
 
   return (
     <Tabs
       screenOptions={{
         tabBarActiveTintColor: Colors.light.tint,
         tabBarInactiveTintColor: Colors.light.tabIconDefault,
-        headerShown: false,
         tabBarStyle: {
           position: "absolute" as const,
           backgroundColor: isIOS ? "transparent" : isDark ? "#000" : "#fff",
@@ -70,7 +66,9 @@ function ClassicTabLayout() {
               style={StyleSheet.absoluteFill}
             />
           ) : isWeb ? (
-            <View style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? "#000" : "#fff" }]} />
+            <View
+              style={[StyleSheet.absoluteFill, { backgroundColor: isDark ? "#000" : "#fff" }]}
+            />
           ) : null,
       }}
     >
@@ -78,6 +76,19 @@ function ClassicTabLayout() {
         name="index"
         options={{
           title: "Dashboard",
+          headerShown: true,
+          headerStyle: { backgroundColor: Colors.background },
+          headerShadowVisible: false,
+          headerTintColor: Colors.text,
+          headerRight: () => (
+            <Pressable
+              onPress={() => router.push("/settings")}
+              style={{ marginRight: isWeb ? 16 : 12 }}
+              hitSlop={8}
+            >
+              <Ionicons name="settings-outline" size={22} color={Colors.textSecondary} />
+            </Pressable>
+          ),
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="pulse" size={size} color={color} />
           ),
@@ -87,6 +98,7 @@ function ClassicTabLayout() {
         name="timeline"
         options={{
           title: "Timeline",
+          headerShown: false,
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="time-outline" size={size} color={color} />
           ),
@@ -96,6 +108,7 @@ function ClassicTabLayout() {
         name="add"
         options={{
           title: "Add",
+          headerShown: false,
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="add-circle" size={size} color={color} />
           ),
@@ -105,6 +118,7 @@ function ClassicTabLayout() {
         name="insights"
         options={{
           title: "Insights",
+          headerShown: false,
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="bar-chart-outline" size={size} color={color} />
           ),
@@ -114,6 +128,7 @@ function ClassicTabLayout() {
         name="plan"
         options={{
           title: "Plan",
+          headerShown: false,
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="clipboard-outline" size={size} color={color} />
           ),
@@ -123,6 +138,7 @@ function ClassicTabLayout() {
         name="learn"
         options={{
           title: "Learn",
+          headerShown: false,
           tabBarIcon: ({ color, size }) => (
             <Ionicons name="book-outline" size={size} color={color} />
           ),

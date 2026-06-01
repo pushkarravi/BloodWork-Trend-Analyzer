@@ -13,8 +13,20 @@ import { detectChangeEvents } from "./change-events";
 import { generateHealthStory, getLatestHealthStory } from "./health-story";
 import { getOrCreateExplanation, getSystemCategory } from "./ai-explanation";
 import { db } from "./db";
-import { trendSnapshots, insightScores, systemScores, bloodTestResults, changeEvents, sessionTags, goals } from "@shared/schema";
+import {
+  users,
+  trendSnapshots,
+  insightScores,
+  systemScores,
+  bloodTestResults,
+  bloodTestSessions,
+  changeEvents,
+  sessionTags,
+  goals,
+} from "@shared/schema";
 import { eq, sql, desc, and } from "drizzle-orm";
+import { authMiddleware, signToken } from "./auth";
+import bcrypt from "bcryptjs";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
@@ -25,10 +37,206 @@ const ai = new GoogleGenAI({
 });
 
 export async function registerRoutes(app: Express): Promise<Server> {
-  app.get("/api/sessions", async (_req: Request, res: Response) => {
+  // ──────────────────────────────────────────
+  // AUTH ROUTES (no auth middleware required)
+  // ──────────────────────────────────────────
+
+  app.post("/api/auth/register", async (req: Request, res: Response) => {
     try {
-      const sessions = await storage.getSessions();
-      const allTags = await db.select().from(sessionTags);
+      const { email, password } = req.body;
+      if (!email || !password) {
+        return res.status(400).json({ error: "Email and password are required" });
+      }
+      if (password.length < 8) {
+        return res.status(400).json({ error: "Password must be at least 8 characters" });
+      }
+      const normalizedEmail = email.trim().toLowerCase();
+      const [existing] = await db.select().from(users).where(eq(users.email, normalizedEmail));
+      if (existing) {
+        return res.status(409).json({ error: "An account with this email already exists" });
+      }
+      const passwordHash = await bcrypt.hash(password, 12);
+      const [user] = await db
+        .insert(users)
+        .values({ email: normalizedEmail, passwordHash })
+        .returning();
+      const token = signToken(user.id);
+      res.status(201).json({ token, user: { id: user.id, email: user.email } });
+    } catch (error) {
+      console.error("Error registering user:", error);
+      res.status(500).json({ error: "Registration failed" });
+    }
+  });
+
+  app.post("/api/auth/login", async (req: Request, res: Response) => {
+    try {
+      const { email, password } = req.body;
+      if (!email || !password) {
+        return res.status(400).json({ error: "Email and password are required" });
+      }
+      const [user] = await db
+        .select()
+        .from(users)
+        .where(eq(users.email, email.trim().toLowerCase()));
+      if (!user || !user.passwordHash || user.deletedAt) {
+        return res.status(401).json({ error: "Invalid email or password" });
+      }
+      const valid = await bcrypt.compare(password, user.passwordHash);
+      if (!valid) {
+        return res.status(401).json({ error: "Invalid email or password" });
+      }
+      const token = signToken(user.id);
+      res.json({ token, user: { id: user.id, email: user.email } });
+    } catch (error) {
+      console.error("Error logging in:", error);
+      res.status(500).json({ error: "Login failed" });
+    }
+  });
+
+  app.post("/api/auth/apple", async (req: Request, res: Response) => {
+    try {
+      const { identityToken, email, fullName } = req.body;
+      if (!identityToken) {
+        return res.status(400).json({ error: "Identity token is required" });
+      }
+
+      // Decode Apple JWT payload (base64url) — verify claims without signature check
+      // TODO: For production, verify signature against Apple's public keys at
+      // https://appleid.apple.com/auth/keys
+      let appleUserId: string;
+      try {
+        const parts = identityToken.split(".");
+        if (parts.length !== 3) throw new Error("Invalid token format");
+        const payload = JSON.parse(
+          Buffer.from(parts[1], "base64url").toString("utf-8"),
+        );
+        if (payload.iss !== "https://appleid.apple.com") throw new Error("Invalid issuer");
+        if (Math.floor(Date.now() / 1000) > payload.exp) throw new Error("Token expired");
+        appleUserId = payload.sub as string;
+      } catch {
+        return res.status(400).json({ error: "Invalid Apple identity token" });
+      }
+
+      // Find or create user
+      let [user] = await db.select().from(users).where(eq(users.appleId, appleUserId));
+
+      if (!user) {
+        const normalizedEmail = email ? email.trim().toLowerCase() : null;
+        if (normalizedEmail) {
+          [user] = await db.select().from(users).where(eq(users.email, normalizedEmail));
+        }
+        if (user) {
+          // Link Apple ID to existing email account
+          await db.update(users).set({ appleId: appleUserId }).where(eq(users.id, user.id));
+          [user] = await db.select().from(users).where(eq(users.id, user.id));
+        } else {
+          // Create new user
+          [user] = await db
+            .insert(users)
+            .values({ appleId: appleUserId, email: normalizedEmail })
+            .returning();
+        }
+      }
+
+      const token = signToken(user.id);
+      res.json({ token, user: { id: user.id, email: user.email } });
+    } catch (error) {
+      console.error("Error with Apple sign-in:", error);
+      res.status(500).json({ error: "Apple sign-in failed" });
+    }
+  });
+
+  app.get("/api/auth/me", authMiddleware, async (req: Request, res: Response) => {
+    try {
+      const [user] = await db.select().from(users).where(eq(users.id, req.userId));
+      if (!user || user.deletedAt) {
+        return res.status(401).json({ error: "User not found" });
+      }
+      res.json({ user: { id: user.id, email: user.email } });
+    } catch (error) {
+      console.error("Error fetching user:", error);
+      res.status(500).json({ error: "Failed to fetch user" });
+    }
+  });
+
+  app.delete("/api/auth/account", authMiddleware, async (req: Request, res: Response) => {
+    try {
+      await db.delete(users).where(eq(users.id, req.userId));
+      res.status(204).send();
+    } catch (error) {
+      console.error("Error deleting account:", error);
+      res.status(500).json({ error: "Account deletion failed" });
+    }
+  });
+
+  app.post("/api/auth/reset-password-request", async (req: Request, res: Response) => {
+    try {
+      const { email } = req.body;
+      if (!email) return res.status(400).json({ error: "Email is required" });
+      const [user] = await db
+        .select()
+        .from(users)
+        .where(eq(users.email, email.trim().toLowerCase()));
+      if (user && !user.deletedAt) {
+        const resetToken = crypto.randomUUID();
+        const expiry = new Date(Date.now() + 60 * 60 * 1000);
+        await db
+          .update(users)
+          .set({ resetToken, resetTokenExpiry: expiry })
+          .where(eq(users.id, user.id));
+        // TODO: Send reset email — for now log the token
+        console.log(`[Password Reset] Token for ${email}: ${resetToken}`);
+      }
+      res.json({ message: "If an account exists with this email, a reset link has been sent." });
+    } catch (error) {
+      console.error("Error requesting password reset:", error);
+      res.status(500).json({ error: "Failed to process request" });
+    }
+  });
+
+  app.post("/api/auth/reset-password", async (req: Request, res: Response) => {
+    try {
+      const { token, password } = req.body;
+      if (!token || !password) {
+        return res.status(400).json({ error: "Token and password are required" });
+      }
+      if (password.length < 8) {
+        return res.status(400).json({ error: "Password must be at least 8 characters" });
+      }
+      const [user] = await db.select().from(users).where(eq(users.resetToken, token));
+      if (!user || !user.resetTokenExpiry || user.resetTokenExpiry < new Date()) {
+        return res.status(400).json({ error: "Invalid or expired reset token" });
+      }
+      const passwordHash = await bcrypt.hash(password, 12);
+      await db
+        .update(users)
+        .set({ passwordHash, resetToken: null, resetTokenExpiry: null })
+        .where(eq(users.id, user.id));
+      res.json({ message: "Password updated successfully" });
+    } catch (error) {
+      console.error("Error resetting password:", error);
+      res.status(500).json({ error: "Password reset failed" });
+    }
+  });
+
+  // ──────────────────────────────────────────
+  // AUTH MIDDLEWARE — applies to all routes below
+  // ──────────────────────────────────────────
+  app.use(authMiddleware);
+
+  // ──────────────────────────────────────────
+  // PROTECTED DATA ROUTES
+  // ──────────────────────────────────────────
+
+  app.get("/api/sessions", async (req: Request, res: Response) => {
+    try {
+      const sessions = await storage.getSessions(req.userId);
+      const allTags = await db
+        .select()
+        .from(sessionTags)
+        .where(
+          sql`session_id IN (SELECT id FROM blood_test_sessions WHERE user_id = ${req.userId})`,
+        );
       const tagsBySession: Record<number, string[]> = {};
       for (const t of allTags) {
         if (!tagsBySession[t.sessionId]) tagsBySession[t.sessionId] = [];
@@ -44,7 +252,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.get("/api/sessions/:id", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
-      const session = await storage.getSession(id);
+      const session = await storage.getSession(id, req.userId);
       if (!session) return res.status(404).json({ error: "Session not found" });
       const results = await storage.getResultsBySession(id);
       res.json({ ...session, results });
@@ -57,19 +265,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.post("/api/sessions", async (req: Request, res: Response) => {
     try {
       const { testDate, labName, notes, results, tags } = req.body;
-      const session = await storage.createSession({
-        testDate: new Date(testDate),
-        labName,
-        notes,
-      });
+      const session = await storage.createSession(
+        { testDate: new Date(testDate), labName, notes, userId: req.userId },
+      );
 
       let createdResults: any[] = [];
       if (results && results.length > 0) {
         const normalizedResults = [];
         for (const r of results) {
           const canonical = await matchCanonicalBiomarker(r.biomarkerName);
-          let rawValue = r.value;
-          let rawUnit = r.unit;
           let normalizedValue: number | null = null;
           let normalizedUnit: string | null = null;
           let canonicalBiomarkerId: number | null = null;
@@ -99,8 +303,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
             ...r,
             sessionId: session.id,
             status: calculateStatus(r.value, r.referenceMin, r.referenceMax),
-            rawValue,
-            rawUnit,
+            rawValue: r.value,
+            rawUnit: r.unit,
             normalizedValue,
             normalizedUnit,
             canonicalBiomarkerId,
@@ -117,13 +321,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await detectChangeEvents(session.id);
       await computeSystemScores();
       await computeRiskScores();
+
       if (tags && Array.isArray(tags) && tags.length > 0) {
         await db.insert(sessionTags).values(
-          (tags as string[]).filter(Boolean).map((tag: string) => ({ sessionId: session.id, tag: tag.trim().toLowerCase() })),
+          (tags as string[])
+            .filter(Boolean)
+            .map((tag: string) => ({ sessionId: session.id, tag: tag.trim().toLowerCase() })),
         );
       }
       generateHealthStory(session.id).catch((e) =>
-        console.error("Health story generation failed:", e)
+        console.error("Health story generation failed:", e),
       );
 
       const allResults = await storage.getResultsBySession(session.id);
@@ -137,6 +344,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
   app.delete("/api/sessions/:id", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
+      const session = await storage.getSession(id, req.userId);
+      if (!session) return res.status(404).json({ error: "Session not found" });
       await storage.deleteSession(id);
       res.status(204).send();
     } catch (error) {
@@ -145,9 +354,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/results", async (_req: Request, res: Response) => {
+  app.get("/api/results", async (req: Request, res: Response) => {
     try {
-      const results = await storage.getAllResults();
+      const results = await storage.getAllResults(req.userId);
       res.json(results);
     } catch (error) {
       console.error("Error fetching results:", error);
@@ -155,18 +364,15 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get(
-    "/api/results/biomarker/:name",
-    async (req: Request, res: Response) => {
-      try {
-        const results = await storage.getResultsByBiomarker(req.params.name);
-        res.json(results);
-      } catch (error) {
-        console.error("Error fetching biomarker results:", error);
-        res.status(500).json({ error: "Failed to fetch biomarker results" });
-      }
-    },
-  );
+  app.get("/api/results/biomarker/:name", async (req: Request, res: Response) => {
+    try {
+      const results = await storage.getResultsByBiomarker(req.params.name, req.userId);
+      res.json(results);
+    } catch (error) {
+      console.error("Error fetching biomarker results:", error);
+      res.status(500).json({ error: "Failed to fetch biomarker results" });
+    }
+  });
 
   app.get("/api/trends", async (_req: Request, res: Response) => {
     try {
@@ -233,12 +439,7 @@ Return ONLY valid JSON in this exact format:
             role: "user",
             parts: [
               { text: prompt },
-              {
-                inlineData: {
-                  data: imageBase64,
-                  mimeType: mimeType || "image/jpeg",
-                },
-              },
+              { inlineData: { data: imageBase64, mimeType: mimeType || "image/jpeg" } },
             ],
           },
         ],
@@ -247,18 +448,14 @@ Return ONLY valid JSON in this exact format:
       const text = response.text || "";
       const jsonMatch = text.match(/\{[\s\S]*\}/);
       if (!jsonMatch) {
-        return res
-          .status(422)
-          .json({ error: "Could not parse lab report. Please try again." });
+        return res.status(422).json({ error: "Could not parse lab report. Please try again." });
       }
-
       let parsed: any;
       try {
         parsed = JSON.parse(jsonMatch[0]);
       } catch {
         return res.status(422).json({ error: "AI model returned invalid format — please retry" });
       }
-
       if (parsed.results && Array.isArray(parsed.results)) {
         const seen = new Set<string>();
         parsed.results = parsed.results.filter((r: any) => {
@@ -268,7 +465,6 @@ Return ONLY valid JSON in this exact format:
           return true;
         });
       }
-
       res.json(parsed);
     } catch (error) {
       console.error("Error parsing lab report:", error);
@@ -279,7 +475,6 @@ Return ONLY valid JSON in this exact format:
   app.post("/api/action-plan", async (req: Request, res: Response) => {
     try {
       const { results } = req.body;
-
       const outOfRange = results.filter(
         (r: any) => r.status === "high" || r.status === "low" || r.status === "critical",
       );
@@ -323,13 +518,11 @@ Return ONLY valid JSON array:
         model: "gemini-2.5-flash",
         contents: prompt,
       });
-
       const text = response.text || "";
       const jsonMatch = text.match(/\[[\s\S]*\]/);
       if (!jsonMatch) {
         return res.status(422).json({ error: "Could not generate action plan" });
       }
-
       let plan: any;
       try {
         plan = JSON.parse(jsonMatch[0]);
@@ -346,7 +539,6 @@ Return ONLY valid JSON array:
   app.post("/api/biomarker-info", async (req: Request, res: Response) => {
     try {
       const { biomarkerName } = req.body;
-
       const prompt = `Provide educational information about the blood biomarker "${biomarkerName}".
 
 Return ONLY valid JSON:
@@ -365,13 +557,9 @@ Return ONLY valid JSON:
         model: "gemini-2.5-flash",
         contents: prompt,
       });
-
       const text = response.text || "";
       const jsonMatch = text.match(/\{[\s\S]*\}/);
-      if (!jsonMatch) {
-        return res.status(422).json({ error: "Could not get biomarker info" });
-      }
-
+      if (!jsonMatch) return res.status(422).json({ error: "Could not get biomarker info" });
       let info: any;
       try {
         info = JSON.parse(jsonMatch[0]);
@@ -388,42 +576,16 @@ Return ONLY valid JSON:
   app.post("/api/phenotypic-age", async (req: Request, res: Response) => {
     try {
       const { chronologicalAge, biomarkers } = req.body;
-
-      const albumin = biomarkers.albumin;
-      const creatinine = biomarkers.creatinine;
-      const glucose = biomarkers.glucose;
-      const crp = biomarkers.crp;
-      const lymphocytePercent = biomarkers.lymphocytePercent;
-      const mcv = biomarkers.mcv;
-      const rdw = biomarkers.rdw;
-      const alkalinePhosphatase = biomarkers.alkalinePhosphatase;
-      const wbc = biomarkers.wbc;
+      const { albumin, creatinine, glucose, crp, lymphocytePercent, mcv, rdw, alkalinePhosphatase, wbc } = biomarkers;
 
       if (
-        albumin == null ||
-        creatinine == null ||
-        glucose == null ||
-        crp == null ||
-        lymphocytePercent == null ||
-        mcv == null ||
-        rdw == null ||
-        alkalinePhosphatase == null ||
-        wbc == null ||
-        chronologicalAge == null
+        albumin == null || creatinine == null || glucose == null || crp == null ||
+        lymphocytePercent == null || mcv == null || rdw == null ||
+        alkalinePhosphatase == null || wbc == null || chronologicalAge == null
       ) {
         return res.status(400).json({
           error: "Missing required biomarkers for phenotypic age calculation",
-          required: [
-            "albumin",
-            "creatinine",
-            "glucose",
-            "crp",
-            "lymphocytePercent",
-            "mcv",
-            "rdw",
-            "alkalinePhosphatase",
-            "wbc",
-          ],
+          required: ["albumin","creatinine","glucose","crp","lymphocytePercent","mcv","rdw","alkalinePhosphatase","wbc"],
         });
       }
 
@@ -440,13 +602,8 @@ Return ONLY valid JSON:
         0.0554 * wbc +
         0.0804 * chronologicalAge;
 
-      const mortalityRisk =
-        1 - Math.exp((-1.51714 * Math.exp(xb)) / 0.0076927);
-
-      const phenoAge =
-        141.50225 +
-        Math.log(-0.00553 * Math.log(1 - mortalityRisk)) / 0.090165;
-
+      const mortalityRisk = 1 - Math.exp((-1.51714 * Math.exp(xb)) / 0.0076927);
+      const phenoAge = 141.50225 + Math.log(-0.00553 * Math.log(1 - mortalityRisk)) / 0.090165;
       const ageDifference = phenoAge - chronologicalAge;
 
       res.json({
@@ -454,13 +611,9 @@ Return ONLY valid JSON:
         chronologicalAge,
         ageDifference: Math.round(ageDifference * 10) / 10,
         interpretation:
-          ageDifference <= -5
-            ? "excellent"
-            : ageDifference <= 0
-              ? "good"
-              : ageDifference <= 5
-                ? "fair"
-                : "poor",
+          ageDifference <= -5 ? "excellent" :
+          ageDifference <= 0 ? "good" :
+          ageDifference <= 5 ? "fair" : "poor",
       });
     } catch (error) {
       console.error("Error calculating phenotypic age:", error);
@@ -468,20 +621,18 @@ Return ONLY valid JSON:
     }
   });
 
-  app.get("/api/insights", async (_req: Request, res: Response) => {
+  app.get("/api/insights", async (req: Request, res: Response) => {
     try {
-      const ranked = await db
-        .select()
-        .from(insightScores)
-        .orderBy(insightScores.rank);
-
+      const ranked = await db.select().from(insightScores).orderBy(insightScores.rank);
       const scores = await db.select().from(systemScores);
 
-      const latestSessionRow = await db.execute(
-        sql`SELECT id FROM blood_test_sessions ORDER BY test_date DESC LIMIT 1`
-      );
-      const sessionRows = latestSessionRow.rows as { id: number }[];
-      const latestSessionId = sessionRows[0]?.id;
+      const latestSessionRows = await db
+        .select({ id: bloodTestSessions.id })
+        .from(bloodTestSessions)
+        .where(eq(bloodTestSessions.userId, req.userId))
+        .orderBy(desc(bloodTestSessions.testDate))
+        .limit(1);
+      const latestSessionId = latestSessionRows[0]?.id;
 
       const enriched = await Promise.all(
         ranked.map(async (insight) => {
@@ -490,16 +641,15 @@ Return ONLY valid JSON:
                 .select()
                 .from(bloodTestResults)
                 .where(
-                  sql`session_id = ${latestSessionId} AND biomarker_name = ${insight.biomarkerName}`
+                  sql`session_id = ${latestSessionId} AND biomarker_name = ${insight.biomarkerName}`,
                 )
                 .limit(1)
             : [];
           const result = resultRows[0];
           const cs = insight.confidenceScore ?? 0;
-          const confidenceLevel = cs >= 0.7 ? "high" : cs >= 0.4 ? "medium" : "low";
           return {
             ...insight,
-            confidenceLevel,
+            confidenceLevel: cs >= 0.7 ? "high" : cs >= 0.4 ? "medium" : "low",
             value: result?.value ?? null,
             unit: result?.unit ?? null,
             status: result?.status ?? null,
@@ -508,7 +658,7 @@ Return ONLY valid JSON:
             referenceMin: result?.referenceMin ?? null,
             referenceMax: result?.referenceMax ?? null,
           };
-        })
+        }),
       );
 
       res.json({ insights: enriched, systemScores: scores });
@@ -518,11 +668,14 @@ Return ONLY valid JSON:
     }
   });
 
-  app.get("/api/change-events", async (_req: Request, res: Response) => {
+  app.get("/api/change-events", async (req: Request, res: Response) => {
     try {
       const events = await db
         .select()
         .from(changeEvents)
+        .where(
+          sql`session_id IN (SELECT id FROM blood_test_sessions WHERE user_id = ${req.userId})`,
+        )
         .orderBy(sql`created_at DESC`)
         .limit(10);
       res.json(events);
@@ -532,7 +685,7 @@ Return ONLY valid JSON:
     }
   });
 
-  app.get("/api/health-story", async (_req: Request, res: Response) => {
+  app.get("/api/health-story", async (req: Request, res: Response) => {
     try {
       const narrative = await getLatestHealthStory();
       if (!narrative) {
@@ -585,7 +738,6 @@ Return ONLY valid JSON:
       res.json(explanation);
     } catch (error: any) {
       if (error?.message === "MODEL_FORMAT_ERROR") {
-        console.error("Error fetching explanation (model format):", error);
         return res.status(422).json({ error: "AI model returned invalid format — please retry" });
       }
       console.error("Error fetching explanation:", error);
@@ -596,6 +748,8 @@ Return ONLY valid JSON:
   app.get("/api/sessions/:id/tags", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
+      const session = await storage.getSession(id, req.userId);
+      if (!session) return res.status(404).json({ error: "Session not found" });
       const tags = await db.select().from(sessionTags).where(eq(sessionTags.sessionId, id));
       res.json(tags);
     } catch (error) {
@@ -606,9 +760,14 @@ Return ONLY valid JSON:
   app.post("/api/sessions/:id/tags", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
+      const session = await storage.getSession(id, req.userId);
+      if (!session) return res.status(404).json({ error: "Session not found" });
       const { tag } = req.body;
       if (!tag || typeof tag !== "string") return res.status(400).json({ error: "tag is required" });
-      const [created] = await db.insert(sessionTags).values({ sessionId: id, tag: tag.trim().toLowerCase() }).returning();
+      const [created] = await db
+        .insert(sessionTags)
+        .values({ sessionId: id, tag: tag.trim().toLowerCase() })
+        .returning();
       res.status(201).json(created);
     } catch (error) {
       res.status(500).json({ error: "Failed to add tag" });
@@ -619,6 +778,8 @@ Return ONLY valid JSON:
     try {
       const sessionId = parseInt(req.params.id);
       const tagId = parseInt(req.params.tagId);
+      const session = await storage.getSession(sessionId, req.userId);
+      if (!session) return res.status(404).json({ error: "Session not found" });
       await db.delete(sessionTags).where(and(eq(sessionTags.id, tagId), eq(sessionTags.sessionId, sessionId)));
       res.status(204).send();
     } catch (error) {
@@ -626,9 +787,13 @@ Return ONLY valid JSON:
     }
   });
 
-  app.get("/api/goals", async (_req: Request, res: Response) => {
+  app.get("/api/goals", async (req: Request, res: Response) => {
     try {
-      const all = await db.select().from(goals).orderBy(desc(goals.createdAt));
+      const all = await db
+        .select()
+        .from(goals)
+        .where(eq(goals.userId, req.userId))
+        .orderBy(desc(goals.createdAt));
       res.json(all);
     } catch (error) {
       res.status(500).json({ error: "Failed to fetch goals" });
@@ -644,7 +809,15 @@ Return ONLY valid JSON:
       if (direction !== "increase" && direction !== "decrease") {
         return res.status(400).json({ error: "direction must be 'increase' or 'decrease'" });
       }
-      const [created] = await db.insert(goals).values({ biomarkerName, targetValue: parseFloat(targetValue), direction: direction as "increase" | "decrease" }).returning();
+      const [created] = await db
+        .insert(goals)
+        .values({
+          userId: req.userId,
+          biomarkerName,
+          targetValue: parseFloat(targetValue),
+          direction: direction as "increase" | "decrease",
+        })
+        .returning();
       res.status(201).json(created);
     } catch (error) {
       res.status(500).json({ error: "Failed to create goal" });
@@ -654,7 +827,7 @@ Return ONLY valid JSON:
   app.delete("/api/goals/:id", async (req: Request, res: Response) => {
     try {
       const id = parseInt(req.params.id);
-      await db.delete(goals).where(eq(goals.id, id));
+      await db.delete(goals).where(and(eq(goals.id, id), eq(goals.userId, req.userId)));
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to delete goal" });
@@ -671,29 +844,24 @@ function calculateStatus(
   refMax: number | null | undefined,
 ): string {
   if (refMin == null && refMax == null) return "normal";
-
   if (refMin != null && refMax != null) {
     const range = refMax - refMin;
     const criticalLow = refMin - range * 0.3;
     const criticalHigh = refMax + range * 0.3;
-
     if (value < criticalLow || value > criticalHigh) return "critical";
     if (value < refMin) return "low";
     if (value > refMax) return "high";
     return "normal";
   }
-
   if (refMin != null) {
     if (value < refMin * 0.7) return "critical";
     if (value < refMin) return "low";
     return "normal";
   }
-
   if (refMax != null) {
     if (value > refMax * 1.3) return "critical";
     if (value > refMax) return "high";
     return "normal";
   }
-
   return "normal";
 }

@@ -1,0 +1,3 @@
+- [Express auth middleware ordering](express-auth-ordering.md) — register unprotected routes BEFORE app.use(authMiddleware); routes after it are automatically protected
+- [Apple Sign In flow](apple-sign-in.md) — expo-apple-authentication gives identityToken (Apple JWT); email only present on first sign-in; production needs signature verification against Apple's JWKS endpoint
+- [Seed dev account](seed-dev-account.md) — dev@vitaltrack.app / DevTrack2024! owns existing test sessions; user_id 00000000-0000-0000-0000-000000000001

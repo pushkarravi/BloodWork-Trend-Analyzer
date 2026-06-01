@@ -10,6 +10,8 @@ import {
   boolean,
   jsonb,
 } from "drizzle-orm/pg-core";
+import { createInsertSchema } from "drizzle-zod";
+import { z } from "zod";
 
 export const canonicalBiomarkers = pgTable("canonical_biomarkers", {
   id: serial("id").primaryKey(),
@@ -22,19 +24,25 @@ export const canonicalBiomarkers = pgTable("canonical_biomarkers", {
     .default(sql`'{}'::text[]`),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
-import { createInsertSchema } from "drizzle-zod";
-import { z } from "zod";
 
 export const users = pgTable("users", {
   id: varchar("id")
     .primaryKey()
     .default(sql`gen_random_uuid()`),
-  username: text("username").notNull().unique(),
-  password: text("password").notNull(),
+  email: text("email").unique(),
+  appleId: text("apple_id").unique(),
+  passwordHash: text("password_hash"),
+  username: text("username").unique(),
+  password: text("password"),
+  resetToken: text("reset_token"),
+  resetTokenExpiry: timestamp("reset_token_expiry"),
+  deletedAt: timestamp("deleted_at"),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
 export const bloodTestSessions = pgTable("blood_test_sessions", {
   id: serial("id").primaryKey(),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }),
   testDate: timestamp("test_date").notNull(),
   labName: text("lab_name"),
   notes: text("notes"),
@@ -165,6 +173,7 @@ export const sessionTags = pgTable("session_tags", {
 
 export const goals = pgTable("goals", {
   id: serial("id").primaryKey(),
+  userId: varchar("user_id").references(() => users.id, { onDelete: "cascade" }),
   biomarkerName: text("biomarker_name").notNull(),
   targetValue: real("target_value").notNull(),
   direction: text("direction").$type<"increase" | "decrease">().notNull(),
@@ -172,8 +181,8 @@ export const goals = pgTable("goals", {
 });
 
 export const insertUserSchema = createInsertSchema(users).pick({
-  username: true,
-  password: true,
+  email: true,
+  passwordHash: true,
 });
 
 export const insertBloodTestSessionSchema = createInsertSchema(
@@ -209,9 +218,7 @@ export const insertTrendSnapshotSchema = createInsertSchema(trendSnapshots).omit
 export type InsertUser = z.infer<typeof insertUserSchema>;
 export type User = typeof users.$inferSelect;
 export type BloodTestSession = typeof bloodTestSessions.$inferSelect;
-export type InsertBloodTestSession = z.infer<
-  typeof insertBloodTestSessionSchema
->;
+export type InsertBloodTestSession = z.infer<typeof insertBloodTestSessionSchema>;
 export type BloodTestResult = typeof bloodTestResults.$inferSelect;
 export type InsertBloodTestResult = z.infer<typeof insertBloodTestResultSchema>;
 export type CanonicalBiomarker = typeof canonicalBiomarkers.$inferSelect;

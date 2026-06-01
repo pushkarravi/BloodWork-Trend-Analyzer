@@ -1,6 +1,5 @@
 import {
   type User,
-  type InsertUser,
   type BloodTestSession,
   type InsertBloodTestSession,
   type BloodTestResult,
@@ -10,23 +9,22 @@ import {
   bloodTestResults,
 } from "@shared/schema";
 import { db } from "./db";
-import { eq, desc, asc } from "drizzle-orm";
+import { eq, desc, asc, and } from "drizzle-orm";
 
 export interface IStorage {
   getUser(id: string): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
+  getUserByEmail(email: string): Promise<User | undefined>;
 
   createSession(session: InsertBloodTestSession): Promise<BloodTestSession>;
-  getSessions(): Promise<BloodTestSession[]>;
-  getSession(id: number): Promise<BloodTestSession | undefined>;
+  getSessions(userId: string): Promise<BloodTestSession[]>;
+  getSession(id: number, userId: string): Promise<BloodTestSession | undefined>;
   deleteSession(id: number): Promise<void>;
 
   createResult(result: InsertBloodTestResult): Promise<BloodTestResult>;
   createResults(results: InsertBloodTestResult[]): Promise<BloodTestResult[]>;
   getResultsBySession(sessionId: number): Promise<BloodTestResult[]>;
-  getResultsByBiomarker(biomarkerName: string): Promise<BloodTestResult[]>;
-  getAllResults(): Promise<(BloodTestResult & { testDate: Date })[]>;
+  getResultsByBiomarker(biomarkerName: string, userId: string): Promise<BloodTestResult[]>;
+  getAllResults(userId: string): Promise<(BloodTestResult & { testDate: Date })[]>;
   deleteResult(id: number): Promise<void>;
 }
 
@@ -36,70 +34,44 @@ export class DatabaseStorage implements IStorage {
     return user || undefined;
   }
 
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    const [user] = await db
-      .select()
-      .from(users)
-      .where(eq(users.username, username));
+  async getUserByEmail(email: string): Promise<User | undefined> {
+    const [user] = await db.select().from(users).where(eq(users.email, email));
     return user || undefined;
   }
 
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const [user] = await db.insert(users).values(insertUser).returning();
-    return user;
-  }
-
-  async createSession(
-    session: InsertBloodTestSession,
-  ): Promise<BloodTestSession> {
-    const [created] = await db
-      .insert(bloodTestSessions)
-      .values(session)
-      .returning();
+  async createSession(session: InsertBloodTestSession): Promise<BloodTestSession> {
+    const [created] = await db.insert(bloodTestSessions).values(session).returning();
     return created;
   }
 
-  async getSessions(): Promise<BloodTestSession[]> {
+  async getSessions(userId: string): Promise<BloodTestSession[]> {
     return db
       .select()
       .from(bloodTestSessions)
+      .where(eq(bloodTestSessions.userId, userId))
       .orderBy(desc(bloodTestSessions.testDate));
   }
 
-  async getSession(id: number): Promise<BloodTestSession | undefined> {
+  async getSession(id: number, userId: string): Promise<BloodTestSession | undefined> {
     const [session] = await db
       .select()
       .from(bloodTestSessions)
-      .where(eq(bloodTestSessions.id, id));
+      .where(and(eq(bloodTestSessions.id, id), eq(bloodTestSessions.userId, userId)));
     return session || undefined;
   }
 
   async deleteSession(id: number): Promise<void> {
-    await db
-      .delete(bloodTestResults)
-      .where(eq(bloodTestResults.sessionId, id));
-    await db
-      .delete(bloodTestSessions)
-      .where(eq(bloodTestSessions.id, id));
+    await db.delete(bloodTestSessions).where(eq(bloodTestSessions.id, id));
   }
 
   async createResult(result: InsertBloodTestResult): Promise<BloodTestResult> {
-    const [created] = await db
-      .insert(bloodTestResults)
-      .values(result)
-      .returning();
+    const [created] = await db.insert(bloodTestResults).values(result).returning();
     return created;
   }
 
-  async createResults(
-    results: InsertBloodTestResult[],
-  ): Promise<BloodTestResult[]> {
+  async createResults(results: InsertBloodTestResult[]): Promise<BloodTestResult[]> {
     if (results.length === 0) return [];
-    const created = await db
-      .insert(bloodTestResults)
-      .values(results)
-      .returning();
-    return created;
+    return db.insert(bloodTestResults).values(results).returning();
   }
 
   async getResultsBySession(sessionId: number): Promise<BloodTestResult[]> {
@@ -112,6 +84,7 @@ export class DatabaseStorage implements IStorage {
 
   async getResultsByBiomarker(
     biomarkerName: string,
+    userId: string,
   ): Promise<BloodTestResult[]> {
     const results = await db
       .select({
@@ -136,16 +109,18 @@ export class DatabaseStorage implements IStorage {
         testDate: bloodTestSessions.testDate,
       })
       .from(bloodTestResults)
-      .innerJoin(
-        bloodTestSessions,
-        eq(bloodTestResults.sessionId, bloodTestSessions.id),
+      .innerJoin(bloodTestSessions, eq(bloodTestResults.sessionId, bloodTestSessions.id))
+      .where(
+        and(
+          eq(bloodTestResults.biomarkerName, biomarkerName),
+          eq(bloodTestSessions.userId, userId),
+        ),
       )
-      .where(eq(bloodTestResults.biomarkerName, biomarkerName))
       .orderBy(asc(bloodTestSessions.testDate));
     return results as any;
   }
 
-  async getAllResults(): Promise<(BloodTestResult & { testDate: Date })[]> {
+  async getAllResults(userId: string): Promise<(BloodTestResult & { testDate: Date })[]> {
     const results = await db
       .select({
         id: bloodTestResults.id,
@@ -169,10 +144,8 @@ export class DatabaseStorage implements IStorage {
         testDate: bloodTestSessions.testDate,
       })
       .from(bloodTestResults)
-      .innerJoin(
-        bloodTestSessions,
-        eq(bloodTestResults.sessionId, bloodTestSessions.id),
-      )
+      .innerJoin(bloodTestSessions, eq(bloodTestResults.sessionId, bloodTestSessions.id))
+      .where(eq(bloodTestSessions.userId, userId))
       .orderBy(desc(bloodTestSessions.testDate));
     return results as any;
   }

@@ -1,13 +1,20 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Stack } from "expo-router";
+import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import React, { useEffect } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { queryClient } from "@/lib/query-client";
-import { useFonts, Inter_400Regular, Inter_500Medium, Inter_600SemiBold, Inter_700Bold } from "@expo-google-fonts/inter";
+import {
+  useFonts,
+  Inter_400Regular,
+  Inter_500Medium,
+  Inter_600SemiBold,
+  Inter_700Bold,
+} from "@expo-google-fonts/inter";
 import Colors from "@/constants/colors";
+import { AuthProvider, useAuth } from "@/context/AuthContext";
 
 let KeyboardProvider: React.ComponentType<{ children: React.ReactNode }> | null = null;
 if (Platform.OS !== "web") {
@@ -19,9 +26,33 @@ if (Platform.OS !== "web") {
 SplashScreen.preventAutoHideAsync();
 
 function RootLayoutNav() {
+  const { isAuthenticated, isLoading } = useAuth();
+  const segments = useSegments();
+  const router = useRouter();
+
+  useEffect(() => {
+    if (isLoading) return;
+    const inAuthGroup = segments[0] === "auth";
+    if (!isAuthenticated && !inAuthGroup) {
+      router.replace("/auth/welcome");
+    } else if (isAuthenticated && inAuthGroup) {
+      router.replace("/");
+    }
+  }, [isAuthenticated, isLoading, segments]);
+
   return (
     <Stack screenOptions={{ headerBackTitle: "Back" }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen name="auth" options={{ headerShown: false }} />
+      <Stack.Screen
+        name="settings"
+        options={{
+          title: "Settings",
+          headerStyle: { backgroundColor: Colors.background },
+          headerTintColor: Colors.text,
+          headerShadowVisible: false,
+        }}
+      />
       <Stack.Screen
         name="biomarker/[name]"
         options={{
@@ -43,7 +74,7 @@ function RootLayoutNav() {
 }
 
 export default function RootLayout() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Inter_400Regular,
     Inter_500Medium,
     Inter_600SemiBold,
@@ -51,17 +82,24 @@ export default function RootLayout() {
   });
 
   useEffect(() => {
-    if (fontsLoaded) {
+    if (fontsLoaded || fontError) {
       SplashScreen.hideAsync();
     }
-  }, [fontsLoaded]);
+  }, [fontsLoaded, fontError]);
 
-  if (!fontsLoaded) return null;
+  if (!fontsLoaded && !fontError) return null;
 
-  const content = <RootLayoutNav />;
-  const withKeyboard = KeyboardProvider
-    ? <KeyboardProvider>{content}</KeyboardProvider>
-    : content;
+  const content = (
+    <AuthProvider>
+      <RootLayoutNav />
+    </AuthProvider>
+  );
+
+  const withKeyboard = KeyboardProvider ? (
+    <KeyboardProvider>{content}</KeyboardProvider>
+  ) : (
+    content
+  );
 
   return (
     <ErrorBoundary>
