@@ -9,7 +9,11 @@ declare global {
   }
 }
 
-const JWT_SECRET = process.env.SESSION_SECRET || "dev-secret-change-in-production";
+const JWT_SECRET = process.env.SESSION_SECRET;
+if (!JWT_SECRET) {
+  console.error("[FATAL] SESSION_SECRET environment variable is not set. Server cannot start securely.");
+  process.exit(1);
+}
 
 export function signToken(userId: string): string {
   return jwt.sign({ userId }, JWT_SECRET, { expiresIn: "30d" });

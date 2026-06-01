@@ -41,7 +41,7 @@ async function backfill() {
     await detectOutliers(session.id, userId);
     process.stdout.write("baselines ✓  ");
 
-    await detectChangeEvents(session.id);
+    await detectChangeEvents(session.id, userId);
     process.stdout.write("change-events ✓\n");
   }
 

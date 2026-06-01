@@ -1,2 +1,3 @@
 - [Express auth middleware ordering](express-auth-ordering.md) — register unprotected routes BEFORE app.use(authMiddleware); routes after it are automatically protected
 - [Apple Sign In flow](apple-sign-in.md) — expo-apple-authentication gives identityToken (Apple JWT); email only present on first sign-in; verify signature against Apple JWKS endpoint in production
+- [Auth security invariants](auth-security.md) — JWT secret must be set at startup (fail-fast); all derived tables scoped by userId; detectChangeEvents must receive userId to prevent cross-user session comparisons

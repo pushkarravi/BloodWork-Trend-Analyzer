@@ -326,7 +326,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       await computeBaselines(req.userId, session.id);
       await detectOutliers(session.id, req.userId);
       await computeBaselines(req.userId);
-      await detectChangeEvents(session.id);
+      await detectChangeEvents(session.id, req.userId);
       await computeSystemScores(req.userId);
       await computeRiskScores(req.userId);
 

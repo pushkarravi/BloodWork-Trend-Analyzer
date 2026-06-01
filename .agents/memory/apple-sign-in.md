@@ -1,20 +1,19 @@
 ---
 name: Apple Sign In flow
-description: How Apple Sign In works in this codebase and known limitations
+description: Key constraints and decisions for Apple Sign In in this codebase
 ---
 
 # Apple Sign In Flow
 
-## Implementation
-- Client: `expo-apple-authentication` — `AppleAuthentication.signInAsync()` returns `credential.identityToken` (Apple JWT), `credential.email` (only on first sign-in!), `credential.fullName` (only on first sign-in!)
-- Server: `POST /api/auth/apple` in `server/routes.ts`
-  - Decodes the Apple JWT payload manually (base64url decode of the middle segment)
-  - Verifies `iss === "https://appleid.apple.com"` and `exp` not expired
-  - Uses `sub` (Apple's stable user ID) to find/create the user via `users.appleId`
-  - **Does NOT verify the JWT signature** — TODO for production
+## Key constraints
+- Client: `expo-apple-authentication` — email and fullName are only present on the **first sign-in**; subsequent sign-ins return null for these fields. Always handle missing email gracefully.
+- Server uses `jose` (`jwtVerify` + `createRemoteJWKSet`) to verify the Apple identity token signature against Apple's public JWKS endpoint before trusting any claims.
+- Audience: `"com.vitaltrack"` (the iOS bundle ID from `app.json`).
+- Apple's `sub` claim is the stable user identifier — used as `users.appleId`.
 
-## Production Gap
-Apple's identity token signature must be verified against Apple's public keys at `https://appleid.apple.com/auth/keys`. Without this, a malicious client could forge the token. Use `apple-signin-auth` npm package or fetch JWKS manually for production.
+## Why
+Apple's identity token is a JWT signed by Apple's private keys. Without signature verification, any client can forge a token and impersonate any Apple user. The `jose` library handles JWKS key rotation transparently.
 
-## Email linking
-If the Apple sub is new but the email matches an existing email/password account, the Apple ID is linked to that account automatically.
+## How to apply
+- Any change to the Apple auth route must keep `jwtVerify` with `{ issuer: "https://appleid.apple.com", audience: "com.vitaltrack" }`.
+- If the bundle ID ever changes, update the `audience` claim to match.

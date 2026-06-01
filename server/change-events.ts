@@ -29,11 +29,13 @@ function linearSlope(points: number[]): number {
   return (n * sumXY - sumX * sumY) / denom;
 }
 
-export async function detectChangeEvents(sessionId: number): Promise<void> {
+export async function detectChangeEvents(sessionId: number, userId: string): Promise<void> {
   try {
+    // Scope session list to this user — prevents cross-user session comparisons
     const allSessions = await db
       .select({ id: bloodTestSessions.id })
       .from(bloodTestSessions)
+      .where(eq(bloodTestSessions.userId, userId))
       .orderBy(asc(bloodTestSessions.testDate));
 
     const currentIndex = allSessions.findIndex((s) => s.id === sessionId);
