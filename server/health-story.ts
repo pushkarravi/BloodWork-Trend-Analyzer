@@ -17,9 +17,19 @@ export interface HealthStoryOutput {
   confidenceReason: string;
 }
 
-function parseStoredStory(raw: string): HealthStoryOutput | null {
+function resolveConfidence(row: { narrative: string; confidence: string | null; confidenceReason: string | null }): HealthStoryOutput | null {
+  // If dedicated columns are populated, use them directly
+  if (row.confidence && ["high", "medium", "low"].includes(row.confidence)) {
+    return {
+      narrative: extractNarrative(row.narrative),
+      confidence: row.confidence as "high" | "medium" | "low",
+      confidenceReason: row.confidenceReason ?? "Based on available biomarker data.",
+    };
+  }
+
+  // Legacy fallback: confidence was embedded as JSON in the narrative column
   try {
-    const parsed = JSON.parse(raw);
+    const parsed = JSON.parse(row.narrative);
     if (parsed.narrative && typeof parsed.narrative === "string" && parsed.narrative.length > 0) {
       return {
         narrative: parsed.narrative,
@@ -28,12 +38,22 @@ function parseStoredStory(raw: string): HealthStoryOutput | null {
       };
     }
   } catch {
-    // Legacy plain-text narrative — confidence unknown
-    if (raw && raw.length > 0) {
-      return { narrative: raw, confidence: "medium", confidenceReason: "Generated from previously saved session data." };
+    // Plain-text legacy narrative with no embedded confidence
+    if (row.narrative && row.narrative.length > 0) {
+      return { narrative: row.narrative, confidence: "medium", confidenceReason: "Generated from previously saved session data." };
     }
   }
   return null;
+}
+
+function extractNarrative(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed.narrative && typeof parsed.narrative === "string") return parsed.narrative;
+  } catch {
+    // not JSON — plain text
+  }
+  return raw;
 }
 
 export async function generateHealthStory(sessionId: number): Promise<HealthStoryOutput | null> {
@@ -45,7 +65,7 @@ export async function generateHealthStory(sessionId: number): Promise<HealthStor
       .limit(1);
 
     if (existing.length > 0) {
-      return parseStoredStory(existing[0].narrative);
+      return resolveConfidence(existing[0]);
     }
 
     const sessionRow = await db
@@ -159,13 +179,14 @@ Confidence guidelines:
       : "medium") as "high" | "medium" | "low";
     const confidenceReason = (parsed.confidenceReason ?? "").trim() || "Based on available biomarker data.";
 
-    const storedValue = JSON.stringify({ narrative, confidence, confidenceReason });
     await db.insert(healthStories).values({
       sessionId,
-      narrative: storedValue,
+      narrative,
+      confidence,
+      confidenceReason,
     }).onConflictDoUpdate({
       target: healthStories.sessionId,
-      set: { narrative: storedValue },
+      set: { narrative, confidence, confidenceReason },
     });
 
     return { narrative, confidence, confidenceReason };
@@ -194,7 +215,7 @@ export async function getLatestHealthStory(userId: string): Promise<HealthStoryO
       .limit(1);
 
     if (story.length > 0) {
-      return parseStoredStory(story[0].narrative);
+      return resolveConfidence(story[0]);
     }
 
     return generateHealthStory(latestSessionId);

@@ -199,6 +199,8 @@ export const healthStories = pgTable("health_stories", {
     .unique()
     .references(() => bloodTestSessions.id, { onDelete: "cascade" }),
   narrative: text("narrative").notNull(),
+  confidence: text("confidence").$type<"high" | "medium" | "low">(),
+  confidenceReason: text("confidence_reason"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
