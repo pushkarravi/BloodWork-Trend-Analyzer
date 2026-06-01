@@ -25,7 +25,7 @@ import {
   goals,
 } from "@shared/schema";
 import { eq, sql, desc, and } from "drizzle-orm";
-import { authMiddleware, signToken } from "./auth";
+import { authMiddleware, optionalAuthMiddleware, signToken, signBackupToken } from "./auth";
 import bcrypt from "bcryptjs";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
@@ -223,6 +223,338 @@ export async function registerRoutes(app: Express): Promise<Server> {
     // JWT is stateless; the client clears the token locally.
     // Future: add the token to a server-side denylist for immediate revocation.
     res.json({ message: "Logged out successfully" });
+  });
+
+  // ──────────────────────────────────────────
+  // EXPORT / IMPORT ROUTES (optional auth — accessible without a JWT)
+  // ──────────────────────────────────────────
+  app.use(["/api/export", "/api/import"], optionalAuthMiddleware);
+
+  app.get("/api/export/json", async (req: Request, res: Response) => {
+    const userId = req.optionalUserId;
+    const filename = `vitaltrack-backup-${new Date().toISOString().split("T")[0]}.json`;
+    res.setHeader("Content-Type", "application/json");
+    res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+
+    if (!userId) {
+      return res.json({ exportVersion: "1.0", exportedAt: new Date().toISOString(), sessions: [], goals: [], trends: [] });
+    }
+
+    try {
+      const sessionRows = await db
+        .select()
+        .from(bloodTestSessions)
+        .where(eq(bloodTestSessions.userId, userId))
+        .orderBy(desc(bloodTestSessions.testDate));
+
+      const allTagRows = await db
+        .select()
+        .from(sessionTags)
+        .where(sql`session_id IN (SELECT id FROM blood_test_sessions WHERE user_id = ${userId})`);
+
+      const tagsBySession: Record<number, string[]> = {};
+      for (const t of allTagRows) {
+        if (!tagsBySession[t.sessionId]) tagsBySession[t.sessionId] = [];
+        tagsBySession[t.sessionId].push(t.tag);
+      }
+
+      const sessionsWithResults = await Promise.all(
+        sessionRows.map(async (session) => {
+          const results = await db
+            .select()
+            .from(bloodTestResults)
+            .where(eq(bloodTestResults.sessionId, session.id));
+          return { ...session, tags: tagsBySession[session.id] ?? [], results };
+        }),
+      );
+
+      const goalRows = await db.select().from(goals).where(eq(goals.userId, userId));
+      const trendRows = await db.select().from(trendSnapshots).where(eq(trendSnapshots.userId, userId));
+
+      const envelope = {
+        exportVersion: "1.0",
+        exportedAt: new Date().toISOString(),
+        userId,
+        backupToken: signBackupToken(userId),
+        sessions: sessionsWithResults,
+        goals: goalRows,
+        trends: trendRows,
+      };
+
+      res.json(envelope);
+    } catch (error) {
+      console.error("Error exporting JSON:", error);
+      res.status(500).json({ error: "Failed to export data" });
+    }
+  });
+
+  app.get("/api/export/csv", async (req: Request, res: Response) => {
+    const userId = req.optionalUserId;
+    const filename = `vitaltrack-results-${new Date().toISOString().split("T")[0]}.csv`;
+    const header = "date,lab_name,biomarker_name,category,value,unit,reference_min,reference_max,status,is_derived";
+    if (!userId) {
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      return res.send(header);
+    }
+    try {
+      const rows = await db
+        .select({
+          testDate: bloodTestSessions.testDate,
+          labName: bloodTestSessions.labName,
+          biomarkerName: bloodTestResults.biomarkerName,
+          biomarkerCategory: bloodTestResults.biomarkerCategory,
+          value: bloodTestResults.value,
+          unit: bloodTestResults.unit,
+          referenceMin: bloodTestResults.referenceMin,
+          referenceMax: bloodTestResults.referenceMax,
+          status: bloodTestResults.status,
+          isDerived: bloodTestResults.isDerived,
+        })
+        .from(bloodTestResults)
+        .innerJoin(bloodTestSessions, eq(bloodTestResults.sessionId, bloodTestSessions.id))
+        .where(eq(bloodTestSessions.userId, userId))
+        .orderBy(desc(bloodTestSessions.testDate));
+
+      const escape = (v: any) => {
+        if (v == null) return "";
+        const s = String(v);
+        return s.includes(",") || s.includes('"') || s.includes("\n")
+          ? `"${s.replace(/"/g, '""')}"`
+          : s;
+      };
+
+      const csvHeader = ["date", "lab_name", "biomarker_name", "category", "value", "unit", "reference_min", "reference_max", "status", "is_derived"];
+      const lines = [
+        csvHeader.join(","),
+        ...rows.map((r) =>
+          [
+            escape(r.testDate ? new Date(r.testDate).toISOString().split("T")[0] : ""),
+            escape(r.labName),
+            escape(r.biomarkerName),
+            escape(r.biomarkerCategory),
+            escape(r.value),
+            escape(r.unit),
+            escape(r.referenceMin),
+            escape(r.referenceMax),
+            escape(r.status),
+            escape(r.isDerived ? "yes" : "no"),
+          ].join(","),
+        ),
+      ];
+
+      res.setHeader("Content-Type", "text/csv");
+      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
+      res.send(lines.join("\n"));
+    } catch (error) {
+      console.error("Error exporting CSV:", error);
+      res.status(500).json({ error: "Failed to export CSV" });
+    }
+  });
+
+  app.post("/api/export/pdf", async (req: Request, res: Response) => {
+    const userId = req.optionalUserId;
+    if (!userId) {
+      const emptyHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>VitalTrack Health Report</title></head><body style="font-family:-apple-system,Helvetica,Arial,sans-serif;padding:32px;color:#1a1a1a;"><h1 style="color:#1B5E3F;">VitalTrack Health Report</h1><p style="color:#6B7280;">No data available. Sign in and add your blood work results to generate a personalised report.</p></body></html>`;
+      res.setHeader("Content-Type", "text/html");
+      return res.send(emptyHtml);
+    }
+    try {
+      const allResultRows = await db
+        .select({
+          biomarkerName: bloodTestResults.biomarkerName,
+          biomarkerCategory: bloodTestResults.biomarkerCategory,
+          value: bloodTestResults.value,
+          unit: bloodTestResults.unit,
+          referenceMin: bloodTestResults.referenceMin,
+          referenceMax: bloodTestResults.referenceMax,
+          status: bloodTestResults.status,
+          isDerived: bloodTestResults.isDerived,
+          testDate: bloodTestSessions.testDate,
+        })
+        .from(bloodTestResults)
+        .innerJoin(bloodTestSessions, eq(bloodTestResults.sessionId, bloodTestSessions.id))
+        .where(eq(bloodTestSessions.userId, userId))
+        .orderBy(desc(bloodTestSessions.testDate));
+
+      const latestByBiomarker = new Map<string, typeof allResultRows[0]>();
+      for (const r of allResultRows) {
+        if (r.isDerived) continue;
+        if (!latestByBiomarker.has(r.biomarkerName)) latestByBiomarker.set(r.biomarkerName, r);
+      }
+      const latestResults = Array.from(latestByBiomarker.values()).sort((a, b) =>
+        (a.biomarkerCategory ?? "").localeCompare(b.biomarkerCategory ?? ""),
+      );
+
+      const scores = await db.select().from(systemScores).where(eq(systemScores.userId, userId));
+      const allSessions = await db
+        .select()
+        .from(bloodTestSessions)
+        .where(eq(bloodTestSessions.userId, userId))
+        .orderBy(desc(bloodTestSessions.testDate));
+      const latestSession = allSessions[0];
+
+      const bm = (name: string) => latestByBiomarker.get(name)?.value ?? null;
+      const albumin = bm("Albumin");
+      const creatinine = bm("Creatinine") ?? bm("Creatinine, Serum");
+      const glucose = bm("Glucose") ?? bm("Glucose, Fasting");
+      const crp = bm("C-Reactive Protein") ?? bm("CRP") ?? bm("hs-CRP");
+      const lymph = bm("Lymphocytes %") ?? bm("Lymphocyte %");
+      const mcv = bm("MCV");
+      const rdw = bm("RDW");
+      const alp = bm("Alkaline Phosphatase");
+      const wbc = bm("WBC") ?? bm("White Blood Cells");
+
+      let phenoAgeNote = "";
+      if (albumin && creatinine && glucose && crp && lymph && mcv && rdw && alp && wbc) {
+        try {
+          const xb =
+            -19.9067 + -0.0336 * albumin + 0.0095 * creatinine +
+            0.1953 * glucose * 0.0555 + 0.0954 * Math.log(crp) +
+            -0.012 * lymph + 0.0268 * mcv + 0.3306 * rdw +
+            0.00188 * alp + 0.0554 * wbc;
+          const mortalityRisk = 1 - Math.exp((-1.51714 * Math.exp(xb)) / 0.0076927);
+          const phenoAge = 141.50225 + Math.log(-0.00553 * Math.log(1 - mortalityRisk)) / 0.090165;
+          phenoAgeNote = `<p style="font-size:16px;color:#1B5E3F;font-weight:600;margin:0 0 20px;">Phenotypic Age: <strong>${Math.round(phenoAge * 10) / 10} years</strong></p>`;
+        } catch {}
+      }
+
+      const statusColor = (s: string) =>
+        s === "normal" ? "#2E7D32" : s === "critical" ? "#C62828" : "#E65100";
+      const statusLabel = (s: string) =>
+        s === "normal" ? "Optimal" : s === "critical" ? "Critical" : s === "high" ? "High" : s === "low" ? "Low" : s;
+
+      const scoreRows = scores
+        .map((sc) => `<tr><td style="padding:8px 12px;border-bottom:1px solid #eee;">${sc.category}</td><td style="padding:8px 12px;border-bottom:1px solid #eee;font-weight:600;color:#1B5E3F;">${Math.round(sc.score)}/100</td></tr>`)
+        .join("");
+
+      const grouped: Record<string, typeof latestResults> = {};
+      for (const r of latestResults) {
+        const cat = r.biomarkerCategory || "Other";
+        if (!grouped[cat]) grouped[cat] = [];
+        grouped[cat].push(r);
+      }
+      const resultRows = Object.entries(grouped)
+        .map(([cat, items]) =>
+          `<tr><td colspan="5" style="padding:10px 12px 4px;background:#f5f5f5;font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:0.5px;color:#555;">${cat}</td></tr>` +
+          items.map((r) =>
+            `<tr><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${r.biomarkerName}</td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;font-weight:600;">${r.value % 1 === 0 ? r.value : r.value.toFixed(2)}</td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;color:#888;">${r.unit}</td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;color:#888;">${r.referenceMin != null && r.referenceMax != null ? `${r.referenceMin}–${r.referenceMax}` : r.referenceMax != null ? `<${r.referenceMax}` : r.referenceMin != null ? `>${r.referenceMin}` : "—"}</td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;font-weight:600;color:${statusColor(r.status)};">${statusLabel(r.status)}</td></tr>`,
+          ).join("")
+        ).join("");
+
+      const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>VitalTrack Health Report</title><style>body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;padding:32px;color:#1a1a1a;background:#fff;}h1{color:#1B5E3F;font-size:26px;margin-bottom:4px;}.subtitle{color:#6B7280;font-size:14px;margin-bottom:20px;}.section-title{font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#1B5E3F;margin-bottom:10px;margin-top:28px;}table{width:100%;border-collapse:collapse;font-size:14px;}th{padding:10px 12px;text-align:left;background:#1B5E3F;color:#fff;font-weight:600;}.footer{margin-top:40px;font-size:11px;color:#9CA3AF;text-align:center;border-top:1px solid #eee;padding-top:16px;}</style></head><body><h1>VitalTrack Health Report</h1><div class="subtitle">Generated ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })} &nbsp;•&nbsp; ${allSessions.length} session${allSessions.length !== 1 ? "s" : ""} tracked${latestSession ? ` &nbsp;•&nbsp; Latest: ${new Date(latestSession.testDate).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}${latestSession.labName ? ` (${latestSession.labName})` : ""}` : ""}</div>${phenoAgeNote}${scores.length > 0 ? `<div class="section-title">System Health Scores</div><table><tr><th>System</th><th>Score</th></tr>${scoreRows}</table>` : ""}${latestResults.length > 0 ? `<div class="section-title">Latest Value Per Biomarker (${latestResults.length} tracked)</div><table><tr><th>Biomarker</th><th>Value</th><th>Unit</th><th>Reference Range</th><th>Status</th></tr>${resultRows}</table>` : "<p style='color:#888;'>No results to display.</p>"}<div class="footer">VitalTrack — Personal health tracking. This report is for informational purposes only and is not medical advice.</div></body></html>`;
+
+      res.setHeader("Content-Type", "text/html");
+      res.send(html);
+    } catch (error) {
+      console.error("Error generating PDF:", error);
+      res.status(500).json({ error: "Failed to generate report" });
+    }
+  });
+
+  app.post("/api/import/json", async (req: Request, res: Response) => {
+    const userId = req.optionalUserId;
+    if (!userId) return res.status(400).json({ error: "Sign in to restore your backup — we need to know which account to import into" });
+    try {
+      const { sessions: importSessions, goals: importGoals } = req.body;
+
+      if (!importSessions || !Array.isArray(importSessions)) {
+        return res.status(400).json({ error: "Invalid backup file: sessions array required" });
+      }
+
+      const existingSessionRows = await db
+        .select({ id: bloodTestSessions.id, testDate: bloodTestSessions.testDate })
+        .from(bloodTestSessions)
+        .where(eq(bloodTestSessions.userId, userId));
+
+      const sessionByDay = new Map<string, number>();
+      for (const s of existingSessionRows) {
+        sessionByDay.set(new Date(s.testDate).toISOString().split("T")[0], s.id);
+      }
+
+      let sessionsCreated = 0;
+      let resultsImported = 0;
+      let resultsSkipped = 0;
+
+      for (const s of importSessions) {
+        if (!s.testDate) continue;
+        const dayKey = new Date(s.testDate).toISOString().split("T")[0];
+
+        let sessionId = sessionByDay.get(dayKey);
+        if (!sessionId) {
+          const [newSession] = await db
+            .insert(bloodTestSessions)
+            .values({ userId, testDate: new Date(s.testDate), labName: s.labName ?? null, notes: s.notes ?? null })
+            .returning();
+          sessionId = newSession.id;
+          sessionByDay.set(dayKey, sessionId);
+          sessionsCreated++;
+
+          if (s.tags && Array.isArray(s.tags) && s.tags.length > 0) {
+            await db.insert(sessionTags).values(
+              s.tags.filter(Boolean).map((tag: string) => ({ sessionId: sessionId!, tag: tag.trim().toLowerCase() })),
+            );
+          }
+        }
+
+        if (!s.results || !Array.isArray(s.results) || s.results.length === 0) continue;
+
+        const existingResultNames = new Set(
+          (await db.select({ biomarkerName: bloodTestResults.biomarkerName }).from(bloodTestResults).where(eq(bloodTestResults.sessionId, sessionId)))
+            .map((r) => r.biomarkerName),
+        );
+
+        const toInsert = s.results
+          .filter((r: any) => r.biomarkerName && r.value != null && !r.isDerived)
+          .filter((r: any) => {
+            if (existingResultNames.has(r.biomarkerName)) { resultsSkipped++; return false; }
+            existingResultNames.add(r.biomarkerName);
+            return true;
+          })
+          .map((r: any) => ({
+            sessionId: sessionId!,
+            biomarkerName: r.biomarkerName,
+            biomarkerCategory: r.biomarkerCategory || "Other",
+            value: Number(r.value),
+            unit: r.unit || "",
+            referenceMin: r.referenceMin != null ? Number(r.referenceMin) : null,
+            referenceMax: r.referenceMax != null ? Number(r.referenceMax) : null,
+            status: r.status || "normal",
+            rawValue: r.rawValue != null ? Number(r.rawValue) : null,
+            rawUnit: r.rawUnit ?? null,
+            normalizedValue: r.normalizedValue != null ? Number(r.normalizedValue) : null,
+            normalizedUnit: r.normalizedUnit ?? null,
+            isDerived: false,
+          }));
+
+        if (toInsert.length > 0) {
+          await db.insert(bloodTestResults).values(toInsert);
+          resultsImported += toInsert.length;
+          try { await computeDerivedMetrics(sessionId); await calculateTrends(sessionId, userId); } catch {}
+        }
+      }
+
+      if (importGoals && Array.isArray(importGoals)) {
+        const existingGoals = await db.select({ biomarkerName: goals.biomarkerName }).from(goals).where(eq(goals.userId, userId));
+        const existingGoalNames = new Set(existingGoals.map((g) => g.biomarkerName));
+        for (const g of importGoals) {
+          if (!g.biomarkerName || g.targetValue == null || !g.direction) continue;
+          if (existingGoalNames.has(g.biomarkerName)) continue;
+          await db.insert(goals).values({ userId, biomarkerName: g.biomarkerName, targetValue: Number(g.targetValue), direction: g.direction as "increase" | "decrease" });
+          existingGoalNames.add(g.biomarkerName);
+        }
+      }
+
+      const message =
+        sessionsCreated === 0 && resultsImported === 0
+          ? `Nothing new to import — all ${resultsSkipped} result${resultsSkipped !== 1 ? "s" : ""} already exist.`
+          : `Imported ${resultsImported} result${resultsImported !== 1 ? "s" : ""} across ${sessionsCreated} new session${sessionsCreated !== 1 ? "s" : ""}. Skipped ${resultsSkipped} duplicate${resultsSkipped !== 1 ? "s" : ""}.`;
+
+      res.json({ sessionsCreated, resultsImported, resultsSkipped, message });
+    } catch (error) {
+      console.error("Error importing JSON:", error);
+      res.status(500).json({ error: "Failed to import data" });
+    }
   });
 
   // ──────────────────────────────────────────

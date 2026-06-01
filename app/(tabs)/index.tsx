@@ -18,6 +18,7 @@ import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 import { getStatusColor } from "@/components/StatusBadge";
 import { HealthKitCard } from "@/components/HealthKitCard";
+import ExportBackupSheet from "@/components/ExportBackupSheet";
 
 if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -67,6 +68,7 @@ function CollapsibleSection({
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
+  const [exportSheetVisible, setExportSheetVisible] = useState(false);
 
   const {
     data: results,
@@ -189,13 +191,27 @@ export default function DashboardScreen() {
               : "Start tracking your bloodwork"}
           </Text>
         </View>
-        <Pressable
-          style={({ pressed }) => [styles.addIconButton, pressed && { opacity: 0.8 }]}
-          onPress={() => router.push("/(tabs)/add")}
-        >
-          <Feather name="plus" size={22} color={Colors.textInverse} />
-        </Pressable>
+        <View style={styles.headerActions}>
+          <Pressable
+            style={({ pressed }) => [styles.iconButton, pressed && { opacity: 0.8 }]}
+            onPress={() => setExportSheetVisible(true)}
+            hitSlop={8}
+          >
+            <Feather name="archive" size={19} color={Colors.primary} />
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.addIconButton, pressed && { opacity: 0.8 }]}
+            onPress={() => router.push("/(tabs)/add")}
+          >
+            <Feather name="plus" size={22} color={Colors.textInverse} />
+          </Pressable>
+        </View>
       </View>
+
+      <ExportBackupSheet
+        visible={exportSheetVisible}
+        onClose={() => setExportSheetVisible(false)}
+      />
 
       {(storyLoading || healthStoryData) && (
         <View style={styles.storyCard}>
@@ -463,6 +479,19 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: Colors.textSecondary,
     marginTop: 2,
+  },
+  headerActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  iconButton: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.secondary,
+    alignItems: "center",
+    justifyContent: "center",
   },
   addIconButton: {
     width: 44,
