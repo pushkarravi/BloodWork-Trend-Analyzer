@@ -14,7 +14,8 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { router } from "expo-router";
+import { router, Redirect } from "expo-router";
+import { useAuth } from "@/context/AuthContext";
 import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 import { getStatusColor } from "@/components/StatusBadge";
@@ -72,6 +73,7 @@ function CollapsibleSection({
 }
 
 export default function DashboardScreen() {
+  const { isAuthenticated } = useAuth();
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
   const [exportSheetVisible, setExportSheetVisible] = useState(false);
@@ -116,14 +118,17 @@ export default function DashboardScreen() {
     isRefetching,
   } = useQuery<any[]>({
     queryKey: ["/api/results"],
+    enabled: isAuthenticated,
   });
 
   const { data: sessions } = useQuery<any[]>({
     queryKey: ["/api/sessions"],
+    enabled: isAuthenticated,
   });
 
   const { data: trends } = useQuery<any[]>({
     queryKey: ["/api/trends"],
+    enabled: isAuthenticated,
   });
 
   const queryClient = useQueryClient();
@@ -135,17 +140,19 @@ export default function DashboardScreen() {
     refetch: refetchStory,
   } = useQuery<{ narrative: string; confidence: "high" | "medium" | "low"; confidenceReason: string }>({
     queryKey: ["/api/health-story"],
-    enabled: true,
+    enabled: isAuthenticated,
     retry: 1,
   });
 
   const { data: changeEventsList } = useQuery<any[]>({
     queryKey: ["/api/change-events"],
+    enabled: isAuthenticated,
     retry: 1,
   });
 
   const { data: timelineEntries } = useQuery<any[]>({
     queryKey: ["/api/timeline-narrative"],
+    enabled: isAuthenticated,
     retry: 1,
   });
 
@@ -192,6 +199,10 @@ export default function DashboardScreen() {
     }
     return Array.from(groups.entries()).sort((a, b) => a[0].localeCompare(b[0]));
   }, [latestResults]);
+
+  if (!isAuthenticated) {
+    return <Redirect href="/auth/welcome" />;
+  }
 
   if (isLoading) {
     return (

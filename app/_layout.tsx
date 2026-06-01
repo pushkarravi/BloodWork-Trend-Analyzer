@@ -54,7 +54,6 @@ function AuthGatedNav() {
   }, [isAuthenticated, isLoading, segments]);
 
   if (isLoading) return null;
-  if (!isAuthenticated && segments[0] !== "auth") return null;
 
   return (
     <Stack screenOptions={{ headerBackTitle: "Back" }}>
