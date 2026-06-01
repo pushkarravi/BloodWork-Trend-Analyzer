@@ -1,6 +1,12 @@
 import { fetch } from "expo/fetch";
 import { QueryClient, QueryFunction } from "@tanstack/react-query";
-import { getToken } from "./auth-token";
+import { getToken, setToken } from "./auth-token";
+
+let _onUnauthorized: (() => void) | null = null;
+
+export function registerUnauthorizedHandler(fn: () => void): void {
+  _onUnauthorized = fn;
+}
 
 /**
  * Gets the base URL for the Express API server (e.g., "https://your-domain.replit.dev")
@@ -21,6 +27,10 @@ function getAuthHeaders(hasBody = false): Record<string, string> {
 
 async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
+    if (res.status === 401) {
+      setToken(null);
+      _onUnauthorized?.();
+    }
     const text = (await res.text()) || res.statusText;
     throw new Error(`${res.status}: ${text}`);
   }

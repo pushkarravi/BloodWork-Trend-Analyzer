@@ -1,8 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { Platform } from "react-native";
-import { getApiUrl } from "@/lib/query-client";
+import { getApiUrl, queryClient, registerUnauthorizedHandler } from "@/lib/query-client";
 import { getToken, setToken, loadToken } from "@/lib/auth-token";
-import { queryClient } from "@/lib/query-client";
 
 type AuthUser = {
   id: string;
@@ -109,6 +108,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setUser(null);
     queryClient.clear();
   }, []);
+
+  useEffect(() => {
+    registerUnauthorizedHandler(logout);
+  }, [logout]);
 
   const deleteAccount = useCallback(async () => {
     const res = await authFetch("/api/auth/account", "DELETE");
