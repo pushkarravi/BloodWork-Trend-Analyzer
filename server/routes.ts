@@ -100,13 +100,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.post("/api/auth/apple", async (req: Request, res: Response) => {
     try {
-      const { identityToken, email, fullName } = req.body;
+      const { identityToken } = req.body;
       if (!identityToken) {
         return res.status(400).json({ error: "Identity token is required" });
       }
 
-      // Verify Apple identity token signature against Apple's public keys (JWKS)
+      // Verify Apple identity token signature against Apple's public keys (JWKS).
+      // Extract email from the *verified* payload — never trust body-supplied email
+      // for account linking (prevents account-takeover via forged body email).
       let appleUserId: string;
+      let verifiedEmail: string | null = null;
       try {
         const { payload } = await jwtVerify(identityToken, appleJWKS, {
           issuer: "https://appleid.apple.com",
@@ -114,30 +117,25 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
         if (!payload.sub) throw new Error("Missing sub claim");
         appleUserId = payload.sub;
+        verifiedEmail =
+          typeof payload.email === "string"
+            ? payload.email.trim().toLowerCase()
+            : null;
       } catch (err) {
         console.error("Apple identity token verification failed:", err);
         return res.status(400).json({ error: "Invalid Apple identity token" });
       }
 
-      // Find or create user
+      // Find or create user — match exclusively on verified Apple sub (appleId).
+      // Never do email-based account linking here: an attacker with a valid Apple
+      // token for a different account could claim another user's email account.
       let [user] = await db.select().from(users).where(eq(users.appleId, appleUserId));
 
       if (!user) {
-        const normalizedEmail = email ? email.trim().toLowerCase() : null;
-        if (normalizedEmail) {
-          [user] = await db.select().from(users).where(eq(users.email, normalizedEmail));
-        }
-        if (user) {
-          // Link Apple ID to existing email account
-          await db.update(users).set({ appleId: appleUserId }).where(eq(users.id, user.id));
-          [user] = await db.select().from(users).where(eq(users.id, user.id));
-        } else {
-          // Create new user
-          [user] = await db
-            .insert(users)
-            .values({ appleId: appleUserId, email: normalizedEmail })
-            .returning();
-        }
+        [user] = await db
+          .insert(users)
+          .values({ appleId: appleUserId, email: verifiedEmail })
+          .returning();
       }
 
       const token = signToken(user.id);

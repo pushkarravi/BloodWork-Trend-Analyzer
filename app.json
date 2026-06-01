@@ -16,6 +16,7 @@
     "ios": {
       "supportsTablet": false,
       "bundleIdentifier": "com.vitaltrack",
+      "usesAppleSignIn": true,
       "infoPlist": {
         "NSHealthShareUsageDescription": "VitalTrack reads your Apple Health data (weight, heart rate, sleep, and walking distance) to show a complete picture of your wellbeing alongside your blood work results.",
         "NSHealthUpdateUsageDescription": "VitalTrack does not write any data to Apple Health."
@@ -47,6 +48,7 @@
       "expo-font",
       "expo-web-browser",
       "expo-secure-store",
+      "expo-apple-authentication",
       [
         "react-native-health",
         {

@@ -84,7 +84,12 @@ function setupRequestLogging(app: express.Application) {
 
       let logLine = `${req.method} ${path} ${res.statusCode} in ${duration}ms`;
       if (capturedJsonResponse) {
-        logLine += ` :: ${JSON.stringify(capturedJsonResponse)}`;
+        // Redact JWT tokens from auth route logs to prevent credential leakage
+        let logData: Record<string, unknown> = capturedJsonResponse;
+        if (path.startsWith("/api/auth/") && "token" in logData) {
+          logData = { ...logData, token: "[REDACTED]" };
+        }
+        logLine += ` :: ${JSON.stringify(logData)}`;
       }
 
       if (logLine.length > 80) {
