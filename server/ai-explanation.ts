@@ -1,7 +1,7 @@
 import { GoogleGenAI } from "@google/genai";
 import { db } from "./db";
 import { biomarkerExplanations, bloodTestResults, bloodTestSessions, trendSnapshots } from "@shared/schema";
-import { eq, sql } from "drizzle-orm";
+import { eq, sql, and } from "drizzle-orm";
 
 const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
@@ -40,11 +40,12 @@ export function getSystemCategory(biomarkerCategory: string): string {
 }
 
 export async function getOrCreateExplanation(
-  biomarkerName: string
+  biomarkerName: string,
+  userId: string,
 ): Promise<BiomarkerExplanationOutput | null> {
   try {
     const latestSessionRow = await db.execute(
-      sql`SELECT id FROM blood_test_sessions ORDER BY test_date DESC LIMIT 1`
+      sql`SELECT id FROM blood_test_sessions WHERE user_id = ${userId} ORDER BY test_date DESC LIMIT 1`
     );
     const sessionRows = latestSessionRow.rows as { id: number }[];
     if (sessionRows.length === 0) return null;
@@ -76,7 +77,12 @@ export async function getOrCreateExplanation(
     const trendRows = await db
       .select()
       .from(trendSnapshots)
-      .where(eq(trendSnapshots.biomarkerName, biomarkerName))
+      .where(
+        and(
+          eq(trendSnapshots.biomarkerName, biomarkerName),
+          eq(trendSnapshots.userId, userId),
+        )
+      )
       .limit(1);
 
     const trend = trendRows[0];

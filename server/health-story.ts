@@ -31,14 +31,19 @@ export async function generateHealthStory(sessionId: number): Promise<string | n
 
     if (sessionRow.length === 0) return null;
     const session = sessionRow[0];
+    const userId = session.userId;
 
     const topInsights = await db
       .select()
       .from(insightScores)
+      .where(eq(insightScores.userId, userId))
       .orderBy(insightScores.rank)
       .limit(3);
 
-    const scores = await db.select().from(systemScores);
+    const scores = await db
+      .select()
+      .from(systemScores)
+      .where(eq(systemScores.userId, userId));
 
     const biomarkerDetails: string[] = [];
     for (const insight of topInsights) {
@@ -93,7 +98,6 @@ Respond ONLY with the narrative text. No JSON, no lists, no headers — just 2-3
 
     const raw = (response.text ?? "").trim();
 
-    // Validate: must be plain narrative text, not JSON/list/empty
     if (!raw || raw.length < 50) {
       console.error("Health story too short or empty:", raw.length);
       return null;
@@ -111,7 +115,6 @@ Respond ONLY with the narrative text. No JSON, no lists, no headers — just 2-3
       return null;
     }
 
-    // Strip any accidental markdown fences
     const narrative = raw
       .replace(/^```[a-z]*\n?/i, "")
       .replace(/\n?```$/i, "")
@@ -132,11 +135,12 @@ Respond ONLY with the narrative text. No JSON, no lists, no headers — just 2-3
   }
 }
 
-export async function getLatestHealthStory(): Promise<string | null> {
+export async function getLatestHealthStory(userId: string): Promise<string | null> {
   try {
     const latestSessionRow = await db
       .select({ id: bloodTestSessions.id })
       .from(bloodTestSessions)
+      .where(eq(bloodTestSessions.userId, userId))
       .orderBy(desc(bloodTestSessions.testDate))
       .limit(1);
 

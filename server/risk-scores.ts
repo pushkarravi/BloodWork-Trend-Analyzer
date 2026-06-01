@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { bloodTestResults, trendSnapshots, biomarkerRelationships, insightScores, personalBaselines } from "@shared/schema";
-import { sql } from "drizzle-orm";
+import { sql, eq } from "drizzle-orm";
 
 function absoluteDeviation(value: number, refMin: number | null, refMax: number | null): number {
   if (refMin == null && refMax == null) return 0;
@@ -14,10 +14,10 @@ function baselineDeviation(value: number, baseline: { baselineValue: number; std
   return Math.min(Math.abs(value - baseline.baselineValue) / (baseline.stdDeviation * 3), 1);
 }
 
-export async function computeRiskScores(): Promise<void> {
+export async function computeRiskScores(userId: string): Promise<void> {
   try {
     const latestSessionRow = await db.execute(
-      sql`SELECT id FROM blood_test_sessions ORDER BY test_date DESC LIMIT 1`
+      sql`SELECT id FROM blood_test_sessions WHERE user_id = ${userId} ORDER BY test_date DESC LIMIT 1`
     );
     const sessionRows = latestSessionRow.rows as { id: number }[];
     if (sessionRows.length === 0) return;
@@ -28,18 +28,25 @@ export async function computeRiskScores(): Promise<void> {
       .from(bloodTestResults)
       .where(sql`session_id = ${latestSessionId} AND is_derived = false`);
 
-    const trends = await db.select().from(trendSnapshots);
+    const trends = await db
+      .select()
+      .from(trendSnapshots)
+      .where(eq(trendSnapshots.userId, userId));
     const trendMap = new Map(trends.map((t) => [t.biomarkerName, t]));
 
     const relationships = await db.select().from(biomarkerRelationships);
-    const baselines = await db.select().from(personalBaselines);
+    const baselines = await db
+      .select()
+      .from(personalBaselines)
+      .where(eq(personalBaselines.userId, userId));
     const baselineMap = new Map(baselines.map((b) => [b.biomarkerName, b]));
 
     const countRows = await db.execute(
-      sql`SELECT biomarker_name, COUNT(*) as cnt
-          FROM blood_test_results
-          WHERE is_derived = false
-          GROUP BY biomarker_name`
+      sql`SELECT btr.biomarker_name, COUNT(*) as cnt
+          FROM blood_test_results btr
+          INNER JOIN blood_test_sessions bts ON btr.session_id = bts.id
+          WHERE btr.is_derived = false AND bts.user_id = ${userId}
+          GROUP BY btr.biomarker_name`
     );
     const countMap = new Map(
       (countRows.rows as { biomarker_name: string; cnt: string }[]).map((r) => [
@@ -102,13 +109,14 @@ export async function computeRiskScores(): Promise<void> {
 
     scored.sort((a, b) => b.riskScore - a.riskScore);
 
-    await db.delete(insightScores);
+    await db.delete(insightScores).where(eq(insightScores.userId, userId));
 
     const top5 = scored.slice(0, 5);
     if (top5.length === 0) return;
 
     await db.insert(insightScores).values(
       top5.map((s, idx) => ({
+        userId,
         biomarkerName: s.biomarkerName,
         riskScore: s.riskScore,
         confidenceScore: s.confidenceScore,

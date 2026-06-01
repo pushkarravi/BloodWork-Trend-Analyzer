@@ -13,11 +13,12 @@ function stdDev(values: number[], avg: number): number {
   return Math.sqrt(variance);
 }
 
-export async function computeBaselines(excludeSessionId?: number): Promise<void> {
+export async function computeBaselines(userId: string, excludeSessionId?: number): Promise<void> {
   try {
     const allSessions = await db
       .select({ id: bloodTestSessions.id })
       .from(bloodTestSessions)
+      .where(eq(bloodTestSessions.userId, userId))
       .orderBy(asc(bloodTestSessions.testDate));
 
     const priorSessions = excludeSessionId
@@ -58,13 +59,14 @@ export async function computeBaselines(excludeSessionId?: number): Promise<void>
       await db
         .insert(personalBaselines)
         .values({
+          userId,
           biomarkerName,
           baselineValue: Math.round(avg * 1000) / 1000,
           stdDeviation: Math.round(sd * 1000) / 1000,
           numSamples: values.length,
         })
         .onConflictDoUpdate({
-          target: personalBaselines.biomarkerName,
+          target: [personalBaselines.userId, personalBaselines.biomarkerName],
           set: {
             baselineValue: Math.round(avg * 1000) / 1000,
             stdDeviation: Math.round(sd * 1000) / 1000,
@@ -78,7 +80,7 @@ export async function computeBaselines(excludeSessionId?: number): Promise<void>
   }
 }
 
-export async function detectOutliers(sessionId: number): Promise<void> {
+export async function detectOutliers(sessionId: number, userId: string): Promise<void> {
   try {
     const results = await db
       .select()
@@ -90,7 +92,10 @@ export async function detectOutliers(sessionId: number): Promise<void> {
         )
       );
 
-    const baselines = await db.select().from(personalBaselines);
+    const baselines = await db
+      .select()
+      .from(personalBaselines)
+      .where(eq(personalBaselines.userId, userId));
     const baselineMap = new Map(baselines.map((b) => [b.biomarkerName, b]));
 
     for (const result of results) {

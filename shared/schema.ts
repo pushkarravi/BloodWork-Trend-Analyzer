@@ -9,6 +9,7 @@ import {
   timestamp,
   boolean,
   jsonb,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -87,14 +88,26 @@ export const derivedMetrics = pgTable("derived_metrics", {
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
-export const trendSnapshots = pgTable("trend_snapshots", {
-  id: serial("id").primaryKey(),
-  biomarkerName: text("biomarker_name").notNull().unique(),
-  slope: real("slope"),
-  percentChange: real("percent_change"),
-  trendClassification: text("trend_classification").notNull().default("stable"),
-  calculatedAt: timestamp("calculated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+export const trendSnapshots = pgTable(
+  "trend_snapshots",
+  {
+    id: serial("id").primaryKey(),
+    userId: varchar("user_id", { length: 256 })
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    biomarkerName: text("biomarker_name").notNull(),
+    slope: real("slope"),
+    percentChange: real("percent_change"),
+    trendClassification: text("trend_classification").notNull().default("stable"),
+    calculatedAt: timestamp("calculated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  },
+  (table) => ({
+    userBiomarkerUnique: uniqueIndex("trend_snapshots_user_biomarker_idx").on(
+      table.userId,
+      table.biomarkerName,
+    ),
+  }),
+);
 
 export const biomarkerRelationships = pgTable("biomarker_relationships", {
   id: serial("id").primaryKey(),
@@ -104,16 +117,31 @@ export const biomarkerRelationships = pgTable("biomarker_relationships", {
   weight: real("weight").notNull().default(0.5),
 });
 
-export const systemScores = pgTable("system_scores", {
-  id: serial("id").primaryKey(),
-  category: text("category").notNull().unique(),
-  score: real("score").notNull(),
-  biomarkerCount: integer("biomarker_count").notNull().default(0),
-  calculatedAt: timestamp("calculated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+export const systemScores = pgTable(
+  "system_scores",
+  {
+    id: serial("id").primaryKey(),
+    userId: varchar("user_id", { length: 256 })
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    category: text("category").notNull(),
+    score: real("score").notNull(),
+    biomarkerCount: integer("biomarker_count").notNull().default(0),
+    calculatedAt: timestamp("calculated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  },
+  (table) => ({
+    userCategoryUnique: uniqueIndex("system_scores_user_category_idx").on(
+      table.userId,
+      table.category,
+    ),
+  }),
+);
 
 export const insightScores = pgTable("insight_scores", {
   id: serial("id").primaryKey(),
+  userId: varchar("user_id", { length: 256 })
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
   biomarkerName: text("biomarker_name").notNull(),
   riskScore: real("risk_score").notNull(),
   rank: integer("rank").notNull(),
@@ -121,14 +149,26 @@ export const insightScores = pgTable("insight_scores", {
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
-export const personalBaselines = pgTable("personal_baselines", {
-  id: serial("id").primaryKey(),
-  biomarkerName: text("biomarker_name").notNull().unique(),
-  baselineValue: real("baseline_value").notNull(),
-  stdDeviation: real("std_deviation").notNull().default(0),
-  numSamples: integer("num_samples").notNull().default(0),
-  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
-});
+export const personalBaselines = pgTable(
+  "personal_baselines",
+  {
+    id: serial("id").primaryKey(),
+    userId: varchar("user_id", { length: 256 })
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    biomarkerName: text("biomarker_name").notNull(),
+    baselineValue: real("baseline_value").notNull(),
+    stdDeviation: real("std_deviation").notNull().default(0),
+    numSamples: integer("num_samples").notNull().default(0),
+    updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  },
+  (table) => ({
+    userBiomarkerUnique: uniqueIndex("personal_baselines_user_biomarker_idx").on(
+      table.userId,
+      table.biomarkerName,
+    ),
+  }),
+);
 
 export const biomarkerExplanations = pgTable("biomarker_explanations", {
   id: serial("id").primaryKey(),

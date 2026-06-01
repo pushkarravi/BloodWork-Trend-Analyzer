@@ -27,6 +27,11 @@ import {
 import { eq, sql, desc, and } from "drizzle-orm";
 import { authMiddleware, signToken } from "./auth";
 import bcrypt from "bcryptjs";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+
+const appleJWKS = createRemoteJWKSet(
+  new URL("https://appleid.apple.com/auth/keys"),
+);
 
 const ai = new GoogleGenAI({
   apiKey: process.env.AI_INTEGRATIONS_GEMINI_API_KEY,
@@ -100,20 +105,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "Identity token is required" });
       }
 
-      // Decode Apple JWT payload (base64url) — verify claims without signature check
-      // TODO: For production, verify signature against Apple's public keys at
-      // https://appleid.apple.com/auth/keys
+      // Verify Apple identity token signature against Apple's public keys (JWKS)
       let appleUserId: string;
       try {
-        const parts = identityToken.split(".");
-        if (parts.length !== 3) throw new Error("Invalid token format");
-        const payload = JSON.parse(
-          Buffer.from(parts[1], "base64url").toString("utf-8"),
-        );
-        if (payload.iss !== "https://appleid.apple.com") throw new Error("Invalid issuer");
-        if (Math.floor(Date.now() / 1000) > payload.exp) throw new Error("Token expired");
-        appleUserId = payload.sub as string;
-      } catch {
+        const { payload } = await jwtVerify(identityToken, appleJWKS, {
+          issuer: "https://appleid.apple.com",
+          audience: "com.vitaltrack",
+        });
+        if (!payload.sub) throw new Error("Missing sub claim");
+        appleUserId = payload.sub;
+      } catch (err) {
+        console.error("Apple identity token verification failed:", err);
         return res.status(400).json({ error: "Invalid Apple identity token" });
       }
 
@@ -219,6 +221,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
+  app.post("/api/auth/logout", authMiddleware, async (_req: Request, res: Response) => {
+    // JWT is stateless; the client clears the token locally.
+    // Future: add the token to a server-side denylist for immediate revocation.
+    res.json({ message: "Logged out successfully" });
+  });
+
   // ──────────────────────────────────────────
   // AUTH MIDDLEWARE — applies to all routes below
   // ──────────────────────────────────────────
@@ -314,13 +322,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       await computeDerivedMetrics(session.id);
-      await calculateTrends(session.id);
-      await computeBaselines(session.id);
-      await detectOutliers(session.id);
-      await computeBaselines();
+      await calculateTrends(session.id, req.userId);
+      await computeBaselines(req.userId, session.id);
+      await detectOutliers(session.id, req.userId);
+      await computeBaselines(req.userId);
       await detectChangeEvents(session.id);
-      await computeSystemScores();
-      await computeRiskScores();
+      await computeSystemScores(req.userId);
+      await computeRiskScores(req.userId);
 
       if (tags && Array.isArray(tags) && tags.length > 0) {
         await db.insert(sessionTags).values(
@@ -374,9 +382,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  app.get("/api/trends", async (_req: Request, res: Response) => {
+  app.get("/api/trends", async (req: Request, res: Response) => {
     try {
-      const trends = await db.select().from(trendSnapshots);
+      const trends = await db
+        .select()
+        .from(trendSnapshots)
+        .where(eq(trendSnapshots.userId, req.userId));
       res.json(trends);
     } catch (error) {
       console.error("Error fetching trends:", error);
@@ -389,7 +400,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const [trend] = await db
         .select()
         .from(trendSnapshots)
-        .where(eq(trendSnapshots.biomarkerName, req.params.biomarkerName));
+        .where(
+          and(
+            eq(trendSnapshots.userId, req.userId),
+            eq(trendSnapshots.biomarkerName, req.params.biomarkerName),
+          ),
+        );
       if (!trend) return res.status(404).json({ error: "No trend data" });
       res.json(trend);
     } catch (error) {
@@ -623,8 +639,15 @@ Return ONLY valid JSON:
 
   app.get("/api/insights", async (req: Request, res: Response) => {
     try {
-      const ranked = await db.select().from(insightScores).orderBy(insightScores.rank);
-      const scores = await db.select().from(systemScores);
+      const ranked = await db
+        .select()
+        .from(insightScores)
+        .where(eq(insightScores.userId, req.userId))
+        .orderBy(insightScores.rank);
+      const scores = await db
+        .select()
+        .from(systemScores)
+        .where(eq(systemScores.userId, req.userId));
 
       const latestSessionRows = await db
         .select({ id: bloodTestSessions.id })
@@ -687,7 +710,7 @@ Return ONLY valid JSON:
 
   app.get("/api/health-story", async (req: Request, res: Response) => {
     try {
-      const narrative = await getLatestHealthStory();
+      const narrative = await getLatestHealthStory(req.userId);
       if (!narrative) {
         return res.status(404).json({ error: "No health story available yet" });
       }
@@ -702,10 +725,17 @@ Return ONLY valid JSON:
     try {
       const id = parseInt(req.params.id);
       if (isNaN(id)) return res.status(400).json({ error: "Invalid result id" });
-      await db
+      const result = await db
         .update(bloodTestResults)
         .set({ outlierConfirmed: true, outlierFlag: false })
-        .where(eq(bloodTestResults.id, id));
+        .where(
+          and(
+            eq(bloodTestResults.id, id),
+            sql`session_id IN (SELECT id FROM blood_test_sessions WHERE user_id = ${req.userId})`,
+          ),
+        )
+        .returning({ id: bloodTestResults.id });
+      if (result.length === 0) return res.status(404).json({ error: "Result not found" });
       res.json({ success: true });
     } catch (error) {
       console.error("Error confirming outlier:", error);
@@ -717,10 +747,17 @@ Return ONLY valid JSON:
     try {
       const id = parseInt(req.params.id);
       if (isNaN(id)) return res.status(400).json({ error: "Invalid result id" });
-      await db
+      const result = await db
         .update(bloodTestResults)
         .set({ outlierFlag: false })
-        .where(eq(bloodTestResults.id, id));
+        .where(
+          and(
+            eq(bloodTestResults.id, id),
+            sql`session_id IN (SELECT id FROM blood_test_sessions WHERE user_id = ${req.userId})`,
+          ),
+        )
+        .returning({ id: bloodTestResults.id });
+      if (result.length === 0) return res.status(404).json({ error: "Result not found" });
       res.json({ success: true });
     } catch (error) {
       console.error("Error dismissing outlier:", error);
@@ -731,7 +768,7 @@ Return ONLY valid JSON:
   app.get("/api/biomarker-explanation/:name", async (req: Request, res: Response) => {
     try {
       const name = decodeURIComponent(req.params.name);
-      const explanation = await getOrCreateExplanation(name);
+      const explanation = await getOrCreateExplanation(name, req.userId);
       if (!explanation) {
         return res.status(404).json({ error: "No results found for this biomarker in the latest session" });
       }

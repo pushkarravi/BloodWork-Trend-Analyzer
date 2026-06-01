@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { bloodTestResults, bloodTestSessions, trendSnapshots } from "@shared/schema";
-import { eq, asc, desc, sql } from "drizzle-orm";
+import { eq, asc, desc, sql, and } from "drizzle-orm";
 
 function linearRegression(points: { x: number; y: number }[]): { slope: number } {
   const n = points.length;
@@ -48,7 +48,7 @@ function classifyTrend(
   return "stable";
 }
 
-export async function calculateTrends(sessionId: number): Promise<void> {
+export async function calculateTrends(sessionId: number, userId: string): Promise<void> {
   try {
     const sessionResults = await db
       .select()
@@ -68,7 +68,12 @@ export async function calculateTrends(sessionId: number): Promise<void> {
         })
         .from(bloodTestResults)
         .innerJoin(bloodTestSessions, eq(bloodTestResults.sessionId, bloodTestSessions.id))
-        .where(eq(bloodTestResults.biomarkerName, name))
+        .where(
+          and(
+            eq(bloodTestResults.biomarkerName, name),
+            eq(bloodTestSessions.userId, userId),
+          ),
+        )
         .orderBy(desc(bloodTestSessions.testDate))
         .limit(5);
 
@@ -103,13 +108,14 @@ export async function calculateTrends(sessionId: number): Promise<void> {
       await db
         .insert(trendSnapshots)
         .values({
+          userId,
           biomarkerName: name,
           slope: Math.round(slope * 10000) / 10000,
           percentChange: Math.round(percentChange * 100) / 100,
           trendClassification: classification,
         })
         .onConflictDoUpdate({
-          target: trendSnapshots.biomarkerName,
+          target: [trendSnapshots.userId, trendSnapshots.biomarkerName],
           set: {
             slope: Math.round(slope * 10000) / 10000,
             percentChange: Math.round(percentChange * 100) / 100,

@@ -1,6 +1,6 @@
 import { db } from "./db";
 import { bloodTestResults, systemScores } from "@shared/schema";
-import { sql } from "drizzle-orm";
+import { sql, eq } from "drizzle-orm";
 
 const SYSTEM_CATEGORIES: Record<string, string[]> = {
   Cardiometabolic: [
@@ -29,10 +29,10 @@ function deviationScore(value: number, refMin: number | null, refMax: number | n
   return 0;
 }
 
-export async function computeSystemScores(): Promise<void> {
+export async function computeSystemScores(userId: string): Promise<void> {
   try {
     const latestSessionRow = await db.execute(
-      sql`SELECT id FROM blood_test_sessions ORDER BY test_date DESC LIMIT 1`
+      sql`SELECT id FROM blood_test_sessions WHERE user_id = ${userId} ORDER BY test_date DESC LIMIT 1`
     );
     const rows = latestSessionRow.rows as { id: number }[];
     if (rows.length === 0) return;
@@ -51,9 +51,9 @@ export async function computeSystemScores(): Promise<void> {
       if (relevant.length === 0) {
         await db
           .insert(systemScores)
-          .values({ category, score: 0, biomarkerCount: 0 })
+          .values({ userId, category, score: 0, biomarkerCount: 0 })
           .onConflictDoUpdate({
-            target: systemScores.category,
+            target: [systemScores.userId, systemScores.category],
             set: { score: 0, biomarkerCount: 0, calculatedAt: sql`CURRENT_TIMESTAMP` },
           });
         continue;
@@ -67,9 +67,9 @@ export async function computeSystemScores(): Promise<void> {
 
       await db
         .insert(systemScores)
-        .values({ category, score, biomarkerCount: relevant.length })
+        .values({ userId, category, score, biomarkerCount: relevant.length })
         .onConflictDoUpdate({
-          target: systemScores.category,
+          target: [systemScores.userId, systemScores.category],
           set: {
             score,
             biomarkerCount: relevant.length,

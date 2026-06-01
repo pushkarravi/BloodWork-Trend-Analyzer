@@ -12,37 +12,49 @@ async function backfill() {
   console.log("Starting full backfill of derived metrics, trends, baselines, and change events...\n");
 
   const sessions = await db
-    .select({ id: bloodTestSessions.id, testDate: bloodTestSessions.testDate })
+    .select({
+      id: bloodTestSessions.id,
+      testDate: bloodTestSessions.testDate,
+      userId: bloodTestSessions.userId,
+    })
     .from(bloodTestSessions)
     .orderBy(asc(bloodTestSessions.testDate));
 
   console.log(`Found ${sessions.length} session(s) to process.\n`);
 
   for (const session of sessions) {
+    const userId = session.userId;
+    if (!userId) {
+      console.log(`Session ${session.id}: no userId, skipping`);
+      continue;
+    }
     const dateStr = session.testDate.toISOString().split("T")[0];
     process.stdout.write(`Session ${session.id} (${dateStr}): `);
 
     await computeDerivedMetrics(session.id);
     process.stdout.write("derived ✓  ");
 
-    await calculateTrends(session.id);
+    await calculateTrends(session.id, userId);
     process.stdout.write("trends ✓  ");
 
-    await computeBaselines(session.id);
-    await detectOutliers(session.id);
+    await computeBaselines(userId, session.id);
+    await detectOutliers(session.id, userId);
     process.stdout.write("baselines ✓  ");
 
     await detectChangeEvents(session.id);
     process.stdout.write("change-events ✓\n");
   }
 
-  console.log("\nRunning global passes...");
-  await computeBaselines();
-  console.log("  Global baselines ✓");
-  await computeSystemScores();
-  console.log("  System scores ✓");
-  await computeRiskScores();
-  console.log("  Risk scores ✓");
+  // Global passes per distinct user
+  const distinctUserIds = [...new Set(sessions.map((s) => s.userId).filter(Boolean))] as string[];
+
+  console.log(`\nRunning global passes for ${distinctUserIds.length} user(s)...`);
+  for (const userId of distinctUserIds) {
+    await computeBaselines(userId);
+    await computeSystemScores(userId);
+    await computeRiskScores(userId);
+    console.log(`  User ${userId.slice(0, 8)}…: baselines ✓  system scores ✓  risk scores ✓`);
+  }
 
   const [derivedCount] = await db
     .select({ count: sql<number>`count(*)` })
