@@ -194,6 +194,13 @@ export default function DashboardScreen() {
         <View style={styles.headerActions}>
           <Pressable
             style={({ pressed }) => [styles.iconButton, pressed && { opacity: 0.8 }]}
+            onPress={() => router.push("/privacy")}
+            hitSlop={8}
+          >
+            <Ionicons name="shield-checkmark-outline" size={19} color={Colors.primary} />
+          </Pressable>
+          <Pressable
+            style={({ pressed }) => [styles.iconButton, pressed && { opacity: 0.8 }]}
             onPress={() => setExportSheetVisible(true)}
             hitSlop={8}
           >

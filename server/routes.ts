@@ -558,6 +558,78 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // ──────────────────────────────────────────
+  // PRIVACY POLICY (public — no auth required)
+  // ──────────────────────────────────────────
+  app.get("/privacy-policy", (_req: Request, res: Response) => {
+    const html = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>VitalTrack Privacy Policy</title>
+  <style>
+    body { font-family: -apple-system, Helvetica, Arial, sans-serif; max-width: 680px; margin: 0 auto; padding: 32px 20px 64px; color: #1a1a1a; line-height: 1.6; }
+    h1 { color: #1B5E3F; font-size: 26px; margin-bottom: 4px; }
+    .updated { color: #6B7280; font-size: 14px; margin-bottom: 28px; }
+    h2 { color: #1B5E3F; font-size: 18px; margin-top: 32px; margin-bottom: 8px; }
+    p { color: #374151; margin-bottom: 14px; }
+    ul { color: #374151; padding-left: 20px; margin-bottom: 14px; }
+    li { margin-bottom: 6px; }
+    .footer { margin-top: 48px; font-size: 12px; color: #9CA3AF; border-top: 1px solid #E5E7EB; padding-top: 16px; }
+  </style>
+</head>
+<body>
+  <h1>VitalTrack Privacy Policy</h1>
+  <p class="updated">Last updated: June 2025</p>
+
+  <p>VitalTrack is a personal blood work tracking app. We take your privacy seriously. This policy explains what data we collect, how we use it, and your rights.</p>
+
+  <h2>1. Data We Collect</h2>
+  <p>We collect only the information you provide directly:</p>
+  <ul>
+    <li><strong>Account information:</strong> your email address and a hashed password (or your Apple ID if you sign in with Apple).</li>
+    <li><strong>Health data:</strong> blood test results, biomarker values, session dates, lab names, and notes that you enter or scan.</li>
+    <li><strong>Usage data:</strong> we do not collect analytics, crash reports, or behavioral tracking data.</li>
+  </ul>
+
+  <h2>2. How Your Data Is Stored</h2>
+  <p>All data is stored in a private, server-side database. Each account's data is isolated and inaccessible to other users. We do not store data on third-party analytics platforms.</p>
+
+  <h2>3. AI Features &amp; Google Gemini</h2>
+  <p>VitalTrack uses Google Gemini to power optional AI features:</p>
+  <ul>
+    <li><strong>Lab report scanning:</strong> when you scan a document, the image is sent to Gemini to extract biomarker values.</li>
+    <li><strong>Biomarker explanations &amp; action plans:</strong> biomarker names and values are sent to Gemini to generate personalised explanations.</li>
+  </ul>
+  <p>These requests are made only when you actively use an AI feature. No data is stored by Google beyond what Google's standard API terms of service allow. You can use the core app (manual entry, trend charts, history) without enabling any AI feature.</p>
+  <p>Google's privacy policy: <a href="https://policies.google.com/privacy">https://policies.google.com/privacy</a></p>
+
+  <h2>4. Data Sharing</h2>
+  <p>We do <strong>not</strong> sell, rent, or share your health data with advertisers, data brokers, insurance companies, employers, or any other third party. The only external service that receives any of your data is Google Gemini, and only as described in Section 3 above.</p>
+
+  <h2>5. Data Retention &amp; Deletion</h2>
+  <p>Your data is retained for as long as your account exists. You can permanently delete all your data and your account at any time from <strong>Privacy &amp; Data</strong> in the app. Deletion is immediate and irreversible — all sessions, results, and account records are erased from our servers.</p>
+
+  <h2>6. Security</h2>
+  <p>Passwords are hashed using bcrypt. All data is transmitted over HTTPS. We apply standard security practices to protect your data.</p>
+
+  <h2>7. Children's Privacy</h2>
+  <p>VitalTrack is intended for users aged 18 and older. We do not knowingly collect data from children under 13.</p>
+
+  <h2>8. Changes to This Policy</h2>
+  <p>If we make material changes to this policy, we will update the "Last updated" date above and, where appropriate, notify you within the app.</p>
+
+  <h2>9. Contact</h2>
+  <p>Questions about this policy? Contact us through the app or the Replit project page.</p>
+
+  <div class="footer">VitalTrack — Personal health tracking. This app is not a medical device and does not provide medical advice.</div>
+</body>
+</html>`;
+    res.setHeader("Content-Type", "text/html; charset=utf-8");
+    res.send(html);
+  });
+
+  // ──────────────────────────────────────────
   // AUTH MIDDLEWARE — applies to all routes below
   // ──────────────────────────────────────────
   app.use(authMiddleware);

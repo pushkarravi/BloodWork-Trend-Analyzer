@@ -1,7 +1,8 @@
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
-import React, { useEffect } from "react";
+import * as SecureStore from "expo-secure-store";
+import React, { useEffect, useState } from "react";
 import { Platform } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
@@ -15,6 +16,8 @@ import {
 } from "@expo-google-fonts/inter";
 import Colors from "@/constants/colors";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { CONSENT_KEY } from "./consent";
+import { registerConsentCallback } from "@/lib/consent-gate";
 
 let KeyboardProvider: React.ComponentType<{ children: React.ReactNode }> | null = null;
 if (Platform.OS !== "web") {
@@ -25,7 +28,16 @@ if (Platform.OS !== "web") {
 
 SplashScreen.preventAutoHideAsync();
 
-function RootLayoutNav() {
+function ConsentOnlyStack() {
+  return (
+    <Stack screenOptions={{ headerShown: false, gestureEnabled: false }}>
+      <Stack.Screen name="consent" options={{ headerShown: false, gestureEnabled: false }} />
+      <Stack.Screen name="policy" options={{ title: "Privacy Policy", headerShown: true, headerStyle: { backgroundColor: Colors.background }, headerTintColor: Colors.text, headerShadowVisible: false }} />
+    </Stack>
+  );
+}
+
+function AuthGatedNav() {
   const { isAuthenticated, isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
@@ -40,15 +52,31 @@ function RootLayoutNav() {
     }
   }, [isAuthenticated, isLoading, segments]);
 
-  // Block tab screens from mounting (and firing authenticated queries) until
-  // the stored token has been validated. The splash screen covers this window
-  // on first launch; on subsequent launches the check is near-instant.
   if (isLoading) return null;
 
   return (
     <Stack screenOptions={{ headerBackTitle: "Back" }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
       <Stack.Screen name="auth" options={{ headerShown: false }} />
+      <Stack.Screen name="consent" options={{ headerShown: false, gestureEnabled: false }} />
+      <Stack.Screen
+        name="policy"
+        options={{
+          title: "Privacy Policy",
+          headerStyle: { backgroundColor: Colors.background },
+          headerTintColor: Colors.text,
+          headerShadowVisible: false,
+        }}
+      />
+      <Stack.Screen
+        name="privacy"
+        options={{
+          title: "Privacy & Data",
+          headerStyle: { backgroundColor: Colors.background },
+          headerTintColor: Colors.text,
+          headerShadowVisible: false,
+        }}
+      />
       <Stack.Screen
         name="settings"
         options={{
@@ -86,6 +114,26 @@ export default function RootLayout() {
     Inter_700Bold,
   });
 
+  const [consentLoading, setConsentLoading] = useState(true);
+  const [consentAccepted, setConsentAccepted] = useState(false);
+
+  useEffect(() => {
+    registerConsentCallback(() => setConsentAccepted(true));
+  }, []);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const val = await SecureStore.getItemAsync(CONSENT_KEY);
+        setConsentAccepted(val === "true");
+      } catch {
+        setConsentAccepted(false);
+      } finally {
+        setConsentLoading(false);
+      }
+    })();
+  }, []);
+
   useEffect(() => {
     if (fontsLoaded || fontError) {
       SplashScreen.hideAsync();
@@ -93,17 +141,20 @@ export default function RootLayout() {
   }, [fontsLoaded, fontError]);
 
   if (!fontsLoaded && !fontError) return null;
+  if (consentLoading) return null;
 
-  const content = (
+  const mainContent = consentAccepted ? (
     <AuthProvider>
-      <RootLayoutNav />
+      <AuthGatedNav />
     </AuthProvider>
+  ) : (
+    <ConsentOnlyStack />
   );
 
   const withKeyboard = KeyboardProvider ? (
-    <KeyboardProvider>{content}</KeyboardProvider>
+    <KeyboardProvider>{mainContent}</KeyboardProvider>
   ) : (
-    content
+    mainContent
   );
 
   return (
