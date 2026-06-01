@@ -40,6 +40,11 @@ function RootLayoutNav() {
     }
   }, [isAuthenticated, isLoading, segments]);
 
+  // Block tab screens from mounting (and firing authenticated queries) until
+  // the stored token has been validated. The splash screen covers this window
+  // on first launch; on subsequent launches the check is near-instant.
+  if (isLoading) return null;
+
   return (
     <Stack screenOptions={{ headerBackTitle: "Back" }}>
       <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
