@@ -21,10 +21,19 @@ type AuthContextType = {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+const defaultAuth: AuthContextType = {
+  user: null,
+  isLoading: true,
+  isAuthenticated: false,
+  login: async () => {},
+  register: async () => {},
+  loginWithApple: async () => {},
+  logout: () => {},
+  deleteAccount: async () => {},
+};
+
 export function useAuth(): AuthContextType {
-  const ctx = useContext(AuthContext);
-  if (!ctx) throw new Error("useAuth must be used within AuthProvider");
-  return ctx;
+  return useContext(AuthContext) ?? defaultAuth;
 }
 
 async function authFetch(route: string, method: string, body?: object): Promise<Response> {
