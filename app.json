@@ -19,7 +19,9 @@
       "usesAppleSignIn": true,
       "infoPlist": {
         "NSHealthShareUsageDescription": "VitalTrack reads your Apple Health data (weight, heart rate, sleep, and walking distance) to show a complete picture of your wellbeing alongside your blood work results.",
-        "NSHealthUpdateUsageDescription": "VitalTrack does not write any data to Apple Health."
+        "NSHealthUpdateUsageDescription": "VitalTrack does not write any data to Apple Health.",
+        "UIFileSharingEnabled": true,
+        "LSSupportsOpeningDocumentsInPlace": true
       },
       "entitlements": {
         "com.apple.developer.healthkit": true,

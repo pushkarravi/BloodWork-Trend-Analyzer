@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useCallback } from "react";
 import {
   StyleSheet,
   Text,
@@ -8,6 +8,7 @@ import {
   ActivityIndicator,
   Alert,
   Platform,
+  Switch,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import * as FileSystem from "expo-file-system";
@@ -20,13 +21,23 @@ import Colors from "@/constants/colors";
 import { getApiUrl } from "@/lib/query-client";
 import { getToken } from "@/lib/auth-token";
 import { queryClient } from "@/lib/query-client";
+import {
+  getAutoBackupSettings,
+  saveAutoBackupSettings,
+  performBackup,
+  registerBackgroundBackup,
+  unregisterBackgroundBackup,
+  formatLastBackupDate,
+  type AutoBackupSettings,
+  type BackupFrequency,
+} from "@/lib/auto-backup";
 
 interface ExportBackupSheetProps {
   visible: boolean;
   onClose: () => void;
 }
 
-type LoadingKey = "json" | "csv" | "pdf" | "import" | null;
+type LoadingKey = "json" | "csv" | "pdf" | "import" | "backup-now" | null;
 
 async function authedFetch(path: string, options?: RequestInit): Promise<Response> {
   const token = getToken();
@@ -44,6 +55,53 @@ async function authedFetch(path: string, options?: RequestInit): Promise<Respons
 export default function ExportBackupSheet({ visible, onClose }: ExportBackupSheetProps) {
   const insets = useSafeAreaInsets();
   const [loading, setLoading] = useState<LoadingKey>(null);
+  const [backupSettings, setBackupSettings] = useState<AutoBackupSettings>({
+    enabled: false,
+    frequency: "weekly",
+    lastBackupAt: null,
+  });
+
+  useEffect(() => {
+    if (visible) {
+      getAutoBackupSettings().then(setBackupSettings);
+    }
+  }, [visible]);
+
+  const updateSettings = useCallback(async (patch: Partial<AutoBackupSettings>) => {
+    const next = { ...backupSettings, ...patch };
+    setBackupSettings(next);
+    await saveAutoBackupSettings(next);
+  }, [backupSettings]);
+
+  const handleToggleEnabled = useCallback(async (value: boolean) => {
+    await updateSettings({ enabled: value });
+    if (value) {
+      await registerBackgroundBackup();
+    } else {
+      await unregisterBackgroundBackup();
+    }
+  }, [updateSettings]);
+
+  const handleFrequency = useCallback(async (freq: BackupFrequency) => {
+    await updateSettings({ frequency: freq });
+  }, [updateSettings]);
+
+  const handleBackupNow = useCallback(async () => {
+    try {
+      setLoading("backup-now");
+      const ok = await performBackup(false);
+      if (!ok) {
+        Alert.alert("Nothing to Back Up", "Sign in and add blood work results before running a backup.");
+      } else {
+        const refreshed = await getAutoBackupSettings();
+        setBackupSettings(refreshed);
+      }
+    } catch (err: any) {
+      Alert.alert("Backup Failed", err.message || "Could not complete backup");
+    } finally {
+      setLoading(null);
+    }
+  }, []);
 
   const handleExportJSON = async () => {
     try {
@@ -176,6 +234,8 @@ export default function ExportBackupSheet({ visible, onClose }: ExportBackupShee
     }
   };
 
+  const isAnyLoading = loading !== null;
+
   return (
     <Modal
       visible={visible}
@@ -197,6 +257,102 @@ export default function ExportBackupSheet({ visible, onClose }: ExportBackupShee
           </Pressable>
         </View>
 
+        {/* Auto-Backup Section */}
+        <Text style={styles.sectionLabel}>Auto-Backup</Text>
+        <View style={styles.autoBackupCard}>
+          <View style={styles.autoBackupRow}>
+            <View style={[styles.autoBackupIconWrap, { backgroundColor: "#1B5E3F18" }]}>
+              <Ionicons name="cloud-upload-outline" size={20} color="#1B5E3F" />
+            </View>
+            <View style={styles.autoBackupInfo}>
+              <Text style={styles.autoBackupTitle}>Automatic Backups</Text>
+              <Text style={styles.autoBackupSub}>
+                {backupSettings.enabled
+                  ? `Last backed up: ${formatLastBackupDate(backupSettings.lastBackupAt)}`
+                  : "Off — back up manually below"}
+              </Text>
+            </View>
+            <Switch
+              value={backupSettings.enabled}
+              onValueChange={handleToggleEnabled}
+              trackColor={{ false: Colors.border, true: Colors.primary }}
+              thumbColor={Colors.surface}
+              testID="auto-backup-toggle"
+            />
+          </View>
+
+          {backupSettings.enabled && (
+            <>
+              <View style={styles.dividerThin} />
+              <View style={styles.frequencyRow}>
+                <Text style={styles.frequencyLabel}>Frequency</Text>
+                <View style={styles.frequencyPills}>
+                  <Pressable
+                    style={[
+                      styles.pill,
+                      backupSettings.frequency === "weekly" && styles.pillActive,
+                    ]}
+                    onPress={() => handleFrequency("weekly")}
+                    testID="freq-weekly"
+                  >
+                    <Text
+                      style={[
+                        styles.pillText,
+                        backupSettings.frequency === "weekly" && styles.pillTextActive,
+                      ]}
+                    >
+                      Weekly
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    style={[
+                      styles.pill,
+                      backupSettings.frequency === "monthly" && styles.pillActive,
+                    ]}
+                    onPress={() => handleFrequency("monthly")}
+                    testID="freq-monthly"
+                  >
+                    <Text
+                      style={[
+                        styles.pillText,
+                        backupSettings.frequency === "monthly" && styles.pillTextActive,
+                      ]}
+                    >
+                      Monthly
+                    </Text>
+                  </Pressable>
+                </View>
+              </View>
+
+              <View style={styles.dividerThin} />
+              <Pressable
+                style={({ pressed }) => [
+                  styles.backupNowRow,
+                  pressed && { opacity: 0.7 },
+                  isAnyLoading && loading !== "backup-now" && { opacity: 0.4 },
+                ]}
+                onPress={handleBackupNow}
+                disabled={isAnyLoading}
+                testID="backup-now-btn"
+              >
+                {loading === "backup-now" ? (
+                  <ActivityIndicator size="small" color={Colors.primary} />
+                ) : (
+                  <Ionicons name="refresh-outline" size={16} color={Colors.primary} />
+                )}
+                <Text style={styles.backupNowText}>
+                  {loading === "backup-now" ? "Backing up…" : "Back Up Now"}
+                </Text>
+              </Pressable>
+            </>
+          )}
+        </View>
+
+        <Text style={styles.autoBackupHint}>
+          Backups are saved to your iPhone and visible in the Files app (VitalTrack folder). When you open the app and a backup is due, you'll also be prompted to save to iCloud Drive or another destination.
+        </Text>
+
+        <View style={styles.divider} />
         <Text style={styles.sectionLabel}>Export Data</Text>
 
         <ActionRow
@@ -205,7 +361,7 @@ export default function ExportBackupSheet({ visible, onClose }: ExportBackupShee
           title="Export JSON"
           subtitle="Full backup — all sessions, results, trends & goals"
           loading={loading === "json"}
-          disabled={loading !== null}
+          disabled={isAnyLoading}
           onPress={handleExportJSON}
         />
 
@@ -215,7 +371,7 @@ export default function ExportBackupSheet({ visible, onClose }: ExportBackupShee
           title="Export CSV"
           subtitle="Flat spreadsheet — open in Excel or Numbers"
           loading={loading === "csv"}
-          disabled={loading !== null}
+          disabled={isAnyLoading}
           onPress={handleExportCSV}
         />
 
@@ -225,7 +381,7 @@ export default function ExportBackupSheet({ visible, onClose }: ExportBackupShee
           title="Share PDF Report"
           subtitle="Printable summary with system scores & latest results"
           loading={loading === "pdf"}
-          disabled={loading !== null}
+          disabled={isAnyLoading}
           onPress={handleExportPDF}
         />
 
@@ -238,7 +394,7 @@ export default function ExportBackupSheet({ visible, onClose }: ExportBackupShee
           title="Import from Backup"
           subtitle="Restore sessions from a VitalTrack JSON backup file"
           loading={loading === "import"}
-          disabled={loading !== null}
+          disabled={isAnyLoading}
           onPress={handleImport}
         />
 
@@ -346,6 +502,95 @@ const styles = StyleSheet.create({
     textTransform: "uppercase" as const,
     letterSpacing: 0.8,
     marginBottom: 10,
+    marginLeft: 4,
+  },
+  autoBackupCard: {
+    backgroundColor: Colors.surfaceElevated,
+    borderRadius: 14,
+    overflow: "hidden",
+    marginBottom: 8,
+  },
+  autoBackupRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    padding: 14,
+    gap: 12,
+  },
+  autoBackupIconWrap: {
+    width: 40,
+    height: 40,
+    borderRadius: 11,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  autoBackupInfo: {
+    flex: 1,
+  },
+  autoBackupTitle: {
+    fontSize: 15,
+    fontWeight: "600" as const,
+    color: Colors.text,
+    marginBottom: 2,
+  },
+  autoBackupSub: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+  },
+  dividerThin: {
+    height: 1,
+    backgroundColor: Colors.divider,
+    marginHorizontal: 14,
+  },
+  frequencyRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 12,
+  },
+  frequencyLabel: {
+    fontSize: 14,
+    color: Colors.textSecondary,
+    flex: 1,
+  },
+  frequencyPills: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  pill: {
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderRadius: 20,
+    backgroundColor: Colors.border,
+  },
+  pillActive: {
+    backgroundColor: Colors.primary,
+  },
+  pillText: {
+    fontSize: 13,
+    fontWeight: "500" as const,
+    color: Colors.textSecondary,
+  },
+  pillTextActive: {
+    color: Colors.textInverse,
+  },
+  backupNowRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 12,
+  },
+  backupNowText: {
+    fontSize: 14,
+    fontWeight: "600" as const,
+    color: Colors.primary,
+  },
+  autoBackupHint: {
+    fontSize: 11,
+    color: Colors.textTertiary,
+    lineHeight: 16,
+    marginBottom: 4,
     marginLeft: 4,
   },
   actionRow: {

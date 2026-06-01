@@ -2,8 +2,9 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { Stack, useRouter, useSegments } from "expo-router";
 import * as SplashScreen from "expo-splash-screen";
 import * as SecureStore from "expo-secure-store";
-import React, { useEffect, useState } from "react";
-import { Platform } from "react-native";
+import React, { useEffect, useRef, useState } from "react";
+import { AppState, AppStateStatus, Platform } from "react-native";
+import { checkAndRunAutoBackup, registerBackgroundBackup, getAutoBackupSettings } from "@/lib/auto-backup";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { queryClient } from "@/lib/query-client";
@@ -116,6 +117,25 @@ export default function RootLayout() {
 
   const [consentLoading, setConsentLoading] = useState(true);
   const [consentAccepted, setConsentAccepted] = useState(false);
+  const appState = useRef<AppStateStatus>(AppState.currentState);
+
+  useEffect(() => {
+    getAutoBackupSettings().then((settings) => {
+      if (settings.enabled) {
+        registerBackgroundBackup();
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (appState.current.match(/inactive|background/) && nextState === "active") {
+        checkAndRunAutoBackup();
+      }
+      appState.current = nextState;
+    });
+    return () => subscription.remove();
+  }, []);
 
   useEffect(() => {
     registerConsentCallback(() => setConsentAccepted(true));
