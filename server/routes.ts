@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { createServer, type Server } from "node:http";
 import { GoogleGenAI } from "@google/genai";
+import PDFDocument from "pdfkit";
 import { storage } from "./storage";
 import { matchCanonicalBiomarker } from "./biomarker-matcher";
 import { convertToStandardUnit } from "./unit-conversion";
@@ -1279,6 +1280,431 @@ Return ONLY valid JSON:
       res.status(204).send();
     } catch (error) {
       res.status(500).json({ error: "Failed to delete goal" });
+    }
+  });
+
+  // ──────────────────────────────────────────
+  // HEALTH SNAPSHOT PDF REPORT
+  // ──────────────────────────────────────────
+  app.post("/api/export/health-snapshot", async (req: Request, res: Response) => {
+    try {
+      const userId = req.userId;
+
+      // Fetch user for cover
+      const [userRow] = await db.select().from(users).where(eq(users.id, userId));
+      const userDisplay = userRow?.email ?? null;
+
+      // Fetch all sessions
+      const allSessions = await db
+        .select()
+        .from(bloodTestSessions)
+        .where(eq(bloodTestSessions.userId, userId))
+        .orderBy(desc(bloodTestSessions.testDate));
+
+      if (allSessions.length === 0) {
+        return res.status(400).json({ error: "No test sessions found. Add at least one blood test session to generate a report." });
+      }
+
+      const latestSession = allSessions[0];
+
+      // Fetch all results ordered by date (latest first)
+      const allResultRows = await db
+        .select({
+          biomarkerName: bloodTestResults.biomarkerName,
+          biomarkerCategory: bloodTestResults.biomarkerCategory,
+          value: bloodTestResults.value,
+          unit: bloodTestResults.unit,
+          referenceMin: bloodTestResults.referenceMin,
+          referenceMax: bloodTestResults.referenceMax,
+          status: bloodTestResults.status,
+          isDerived: bloodTestResults.isDerived,
+          testDate: bloodTestSessions.testDate,
+          sessionId: bloodTestResults.sessionId,
+        })
+        .from(bloodTestResults)
+        .innerJoin(bloodTestSessions, eq(bloodTestResults.sessionId, bloodTestSessions.id))
+        .where(eq(bloodTestSessions.userId, userId))
+        .orderBy(desc(bloodTestSessions.testDate));
+
+      // Latest non-derived result per biomarker
+      const latestByBiomarker = new Map<string, typeof allResultRows[0]>();
+      for (const r of allResultRows) {
+        if (r.isDerived) continue;
+        if (!latestByBiomarker.has(r.biomarkerName)) latestByBiomarker.set(r.biomarkerName, r);
+      }
+      const latestResults = Array.from(latestByBiomarker.values()).sort((a, b) =>
+        (a.biomarkerCategory ?? "").localeCompare(b.biomarkerCategory ?? ""),
+      );
+
+      // Previous session results (for "most improved")
+      const previousSession = allSessions[1] ?? null;
+      const prevByBiomarker = new Map<string, typeof allResultRows[0]>();
+      if (previousSession) {
+        for (const r of allResultRows) {
+          if (r.isDerived) continue;
+          if (r.sessionId === previousSession.id && !prevByBiomarker.has(r.biomarkerName)) {
+            prevByBiomarker.set(r.biomarkerName, r);
+          }
+        }
+      }
+
+      // System scores, insight scores, trends, goals
+      const [scores, topInsights, trendRows, goalRows] = await Promise.all([
+        db.select().from(systemScores).where(eq(systemScores.userId, userId)),
+        db.select().from(insightScores).where(eq(insightScores.userId, userId)).orderBy(insightScores.rank).limit(3),
+        db.select().from(trendSnapshots).where(eq(trendSnapshots.userId, userId)),
+        db.select().from(goals).where(eq(goals.userId, userId)),
+      ]);
+      const trendMap = new Map<string, typeof trendRows[0]>();
+      for (const t of trendRows) trendMap.set(t.biomarkerName, t);
+
+      // ── Phenotypic Age ──────────────────────────
+      const bm = (name: string) => latestByBiomarker.get(name)?.value ?? null;
+      const albumin = bm("Albumin");
+      const creatinine = bm("Creatinine") ?? bm("Creatinine, Serum");
+      const glucose = bm("Glucose") ?? bm("Glucose, Fasting");
+      const crp = bm("C-Reactive Protein") ?? bm("CRP") ?? bm("hs-CRP");
+      const lymph = bm("Lymphocytes %") ?? bm("Lymphocyte %");
+      const mcv = bm("MCV");
+      const rdw = bm("RDW");
+      const alp = bm("Alkaline Phosphatase");
+      const wbc = bm("WBC") ?? bm("White Blood Cells");
+      let phenoAge: number | null = null;
+      if (albumin && creatinine && glucose && crp && lymph && mcv && rdw && alp && wbc) {
+        try {
+          const xb =
+            -19.9067 + -0.0336 * albumin + 0.0095 * creatinine +
+            0.1953 * glucose * 0.0555 + 0.0954 * Math.log(crp) +
+            -0.012 * lymph + 0.0268 * mcv + 0.3306 * rdw +
+            0.00188 * alp + 0.0554 * wbc;
+          const mortalityRisk = 1 - Math.exp((-1.51714 * Math.exp(xb)) / 0.0076927);
+          phenoAge = Math.round((141.50225 + Math.log(-0.00553 * Math.log(1 - mortalityRisk)) / 0.090165) * 10) / 10;
+        } catch {}
+      }
+
+      // ── Most improved since last session ───────
+      let mostImproved: { name: string; prev: number; curr: number; unit: string } | null = null;
+      if (previousSession) {
+        let bestDelta = 0;
+        for (const [name, curr] of latestByBiomarker.entries()) {
+          const prev = prevByBiomarker.get(name);
+          if (!prev || !curr.referenceMin || !curr.referenceMax) continue;
+          const mid = (curr.referenceMin + curr.referenceMax) / 2;
+          const delta = Math.abs(prev.value - mid) - Math.abs(curr.value - mid);
+          if (delta > bestDelta) {
+            bestDelta = delta;
+            mostImproved = { name, prev: prev.value, curr: curr.value, unit: curr.unit ?? "" };
+          }
+        }
+      }
+
+      // ── pdfkit helpers ──────────────────────────
+      const C_GREEN = "#2E7D32";
+      const C_RED = "#C62828";
+      const C_ORANGE = "#E65100";
+      const C_PRIMARY = "#1B5E3F";
+      const C_GREY = "#6B7280";
+      const C_LIGHT = "#E8F5E9";
+      const C_BLACK = "#1A1A1A";
+
+      const statusHex = (s: string): string =>
+        s === "normal" ? C_GREEN : s === "critical" ? C_RED : C_ORANGE;
+      const statusLabel = (s: string) =>
+        s === "normal" ? "Optimal" : s === "critical" ? "Critical" : s === "high" ? "High" : s === "low" ? "Low" : s;
+      const trendArrow = (name: string) => {
+        const t = trendMap.get(name);
+        if (!t) return "-";
+        return t.trendClassification === "improving" ? "up" : t.trendClassification === "worsening" ? "down" : "stable";
+      };
+      const trendArrowLabel = (dir: string) => dir === "up" ? "\u2191" : dir === "down" ? "\u2193" : "\u2192";
+      const trendArrowColor = (dir: string): string => dir === "up" ? C_GREEN : dir === "down" ? C_RED : C_GREY;
+      const fmtVal = (v: number) => (v % 1 === 0 ? String(v) : v.toFixed(2));
+      const fmtDate = (d: Date | string) =>
+        new Date(d).toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" });
+
+      const reportDate = new Date().toISOString().split("T")[0];
+      const MARGIN = 50;
+      const PAGE_W = 595.28;
+      const CONTENT_W = PAGE_W - MARGIN * 2;
+
+      // ── Build PDF with pdfkit ───────────────────
+      const doc = new PDFDocument({ margin: MARGIN, size: "A4", autoFirstPage: true });
+      const chunks: Buffer[] = [];
+      doc.on("data", (chunk: Buffer) => chunks.push(chunk));
+
+      await new Promise<void>((resolve, reject) => {
+        doc.on("end", resolve);
+        doc.on("error", reject);
+
+        // ── HELPERS ───────────────────────────────
+        const ensureSpace = (needed: number) => {
+          if (doc.y + needed > doc.page.height - MARGIN - 20) doc.addPage();
+        };
+
+        const sectionTitle = (title: string) => {
+          ensureSpace(36);
+          doc.moveDown(0.4);
+          doc.save()
+            .rect(MARGIN, doc.y, CONTENT_W, 1)
+            .fillColor(C_LIGHT)
+            .fill()
+            .restore();
+          doc.font("Helvetica-Bold").fontSize(9).fillColor(C_PRIMARY)
+            .text(title.toUpperCase(), MARGIN, doc.y + 4, { width: CONTENT_W });
+          doc.moveDown(0.5);
+        };
+
+        const colorDot = (x: number, y: number, status: string) => {
+          doc.save().circle(x + 4, y + 5, 4).fillColor(statusHex(status)).fill().restore();
+        };
+
+        // ── COVER ─────────────────────────────────
+        // Green header bar
+        doc.save().rect(MARGIN, MARGIN - 10, CONTENT_W, 4).fillColor(C_PRIMARY).fill().restore();
+        doc.moveDown(0.2);
+
+        doc.font("Helvetica-Bold").fontSize(22).fillColor(C_PRIMARY).text("VitalTrack", MARGIN);
+        doc.font("Helvetica").fontSize(13).fillColor(C_GREY).text("Health Snapshot Report", MARGIN);
+        doc.moveDown(0.3);
+
+        // User name if available
+        if (userDisplay) {
+          doc.font("Helvetica-Bold").fontSize(11).fillColor(C_BLACK).text(userDisplay, MARGIN);
+        }
+
+        // Report meta
+        doc.font("Helvetica").fontSize(10).fillColor(C_GREY);
+        doc.text(`Generated: ${fmtDate(new Date())}`, MARGIN);
+        doc.text(`Sessions tracked: ${allSessions.length}  |  Biomarkers: ${latestResults.length}  |  Latest: ${fmtDate(latestSession.testDate)}${latestSession.labName ? ` (${latestSession.labName})` : ""}`, MARGIN, doc.y, { width: CONTENT_W });
+        doc.moveDown(0.6);
+
+        // Divider
+        doc.save().rect(MARGIN, doc.y, CONTENT_W, 1).fillColor("#E5E7EB").fill().restore();
+        doc.moveDown(0.8);
+
+        // ── PHENOTYPIC AGE ────────────────────────
+        if (phenoAge !== null) {
+          ensureSpace(70);
+          const boxY = doc.y;
+          doc.save().roundedRect(MARGIN, boxY, CONTENT_W, 60, 8).fillColor(C_LIGHT).fill().restore();
+          doc.font("Helvetica-Bold").fontSize(8).fillColor(C_PRIMARY)
+            .text("PHENOTYPIC AGE", MARGIN + 14, boxY + 10, { characterSpacing: 0.5 });
+          doc.font("Helvetica-Bold").fontSize(28).fillColor(C_PRIMARY)
+            .text(`${phenoAge} years`, MARGIN + 14, boxY + 22);
+          doc.font("Helvetica").fontSize(9).fillColor(C_GREY)
+            .text("Based on Levine PhenoAge algorithm using your latest biomarker values", MARGIN + 14, boxY + 52, { width: CONTENT_W - 28 });
+          doc.y = boxY + 66;
+          doc.moveDown(0.6);
+        }
+
+        // ── SYSTEM HEALTH SCORES ──────────────────
+        if (scores.length > 0) {
+          sectionTitle("System Health Scores");
+          const colW = CONTENT_W / scores.length;
+          const scoreBoxY = doc.y;
+          scores.forEach((sc, i) => {
+            const pct = Math.min(100, Math.max(0, Math.round(sc.score)));
+            const scoreColor = pct >= 70 ? C_GREEN : pct >= 50 ? C_ORANGE : C_RED;
+            const bx = MARGIN + i * colW;
+            doc.save().roundedRect(bx + 4, scoreBoxY, colW - 8, 52, 6).fillColor("#F9FAFB").fill()
+              .roundedRect(bx + 4, scoreBoxY, colW - 8, 52, 6).strokeColor("#E5E7EB").stroke().restore();
+            doc.font("Helvetica-Bold").fontSize(20).fillColor(scoreColor)
+              .text(`${pct}`, bx + 4, scoreBoxY + 10, { width: colW - 8, align: "center" });
+            doc.font("Helvetica").fontSize(8).fillColor(C_GREY)
+              .text(sc.category, bx + 4, scoreBoxY + 36, { width: colW - 8, align: "center" });
+          });
+          doc.y = scoreBoxY + 60;
+          doc.moveDown(0.4);
+        }
+
+        // ── TOP CONCERNS ──────────────────────────
+        const concernItems = topInsights.map((ins) => latestByBiomarker.get(ins.biomarkerName)).filter(Boolean) as (typeof allResultRows[0])[];
+        if (concernItems.length > 0) {
+          sectionTitle("Top Concerns");
+          // Header row
+          const cols = [200, 80, 80, 80];
+          const headers = ["Biomarker", "Value", "Trend", "Status"];
+          let cx = MARGIN;
+          const headerY = doc.y;
+          doc.save().rect(MARGIN, headerY, CONTENT_W, 18).fillColor("#FFF5F5").fill().restore();
+          headers.forEach((h, i) => {
+            doc.font("Helvetica-Bold").fontSize(9).fillColor(C_RED)
+              .text(h, cx + 6, headerY + 5, { width: cols[i] - 6 });
+            cx += cols[i];
+          });
+          doc.y = headerY + 20;
+
+          concernItems.forEach((r) => {
+            ensureSpace(22);
+            const rowY = doc.y;
+            const dir = trendArrow(r.biomarkerName);
+            cx = MARGIN;
+            colorDot(cx, rowY, r.status);
+            doc.font("Helvetica-Bold").fontSize(9).fillColor(C_BLACK)
+              .text(r.biomarkerName, cx + 12, rowY + 1, { width: cols[0] - 18 });
+            cx += cols[0];
+            doc.font("Helvetica-Bold").fontSize(9).fillColor(statusHex(r.status))
+              .text(`${fmtVal(r.value)} ${r.unit ?? ""}`, cx + 6, rowY + 1, { width: cols[1] - 6 });
+            cx += cols[1];
+            doc.font("Helvetica-Bold").fontSize(11).fillColor(trendArrowColor(dir))
+              .text(trendArrowLabel(dir), cx + 6, rowY - 1, { width: cols[2] - 6 });
+            cx += cols[2];
+            doc.font("Helvetica").fontSize(9).fillColor(C_GREY)
+              .text(statusLabel(r.status), cx + 6, rowY + 1, { width: cols[3] - 6 });
+            doc.save().rect(MARGIN, rowY + 16, CONTENT_W, 0.5).fillColor("#F0F0F0").fill().restore();
+            doc.y = rowY + 18;
+          });
+          doc.moveDown(0.4);
+        }
+
+        // ── MOST IMPROVED ─────────────────────────
+        if (mostImproved) {
+          sectionTitle("Most Improved Since Last Session");
+          ensureSpace(52);
+          const impY = doc.y;
+          doc.save().roundedRect(MARGIN, impY, CONTENT_W, 46, 6).fillColor(C_LIGHT).fill().restore();
+          doc.font("Helvetica-Bold").fontSize(11).fillColor(C_BLACK)
+            .text(mostImproved.name, MARGIN + 14, impY + 10);
+          doc.font("Helvetica").fontSize(10).fillColor(C_GREY)
+            .text(`${fmtVal(mostImproved.prev)} ${mostImproved.unit}  →  `, MARGIN + 14, impY + 28, { continued: true });
+          doc.font("Helvetica-Bold").fillColor(C_GREEN)
+            .text(`${fmtVal(mostImproved.curr)} ${mostImproved.unit}`);
+          doc.y = impY + 52;
+          doc.moveDown(0.4);
+        } else if (allSessions.length < 2) {
+          sectionTitle("Trends");
+          ensureSpace(40);
+          const noteY = doc.y;
+          doc.save().roundedRect(MARGIN, noteY, CONTENT_W, 36, 6).fillColor("#FFF3E0").fill().restore();
+          doc.font("Helvetica").fontSize(9).fillColor(C_ORANGE)
+            .text("Trend comparisons require at least 2 test sessions. Add another session to see what has improved.", MARGIN + 12, noteY + 12, { width: CONTENT_W - 24 });
+          doc.y = noteY + 40;
+          doc.moveDown(0.4);
+        }
+
+        // ── ALL BIOMARKERS TABLE ──────────────────
+        if (latestResults.length > 0) {
+          sectionTitle(`All Tracked Biomarkers (${latestResults.length})`);
+
+          const bmCols = [185, 65, 55, 110, 80];
+          const bmHeaders = ["Biomarker", "Value", "Unit", "Range", "Trend"];
+
+          // Table header
+          ensureSpace(20);
+          let hx = MARGIN;
+          const tableHeaderY = doc.y;
+          doc.save().rect(MARGIN, tableHeaderY, CONTENT_W, 18).fillColor(C_PRIMARY).fill().restore();
+          bmHeaders.forEach((h, i) => {
+            doc.font("Helvetica-Bold").fontSize(8).fillColor("#FFFFFF")
+              .text(h, hx + 5, tableHeaderY + 5, { width: bmCols[i] - 5 });
+            hx += bmCols[i];
+          });
+          doc.y = tableHeaderY + 20;
+
+          const grouped: Record<string, typeof latestResults> = {};
+          for (const r of latestResults) {
+            const cat = r.biomarkerCategory ?? "Other";
+            if (!grouped[cat]) grouped[cat] = [];
+            grouped[cat].push(r);
+          }
+
+          for (const [cat, items] of Object.entries(grouped)) {
+            // Category row
+            ensureSpace(18);
+            const catY = doc.y;
+            doc.save().rect(MARGIN, catY, CONTENT_W, 16).fillColor("#F5F9F5").fill().restore();
+            doc.font("Helvetica-Bold").fontSize(7.5).fillColor(C_PRIMARY)
+              .text(cat.toUpperCase(), MARGIN + 5, catY + 5, { width: CONTENT_W - 10, characterSpacing: 0.3 });
+            doc.y = catY + 18;
+
+            for (const r of items) {
+              ensureSpace(20);
+              const rowY = doc.y;
+              const dir = trendArrow(r.biomarkerName);
+              let rx = MARGIN;
+              colorDot(rx, rowY, r.status);
+              doc.font("Helvetica").fontSize(8.5).fillColor(C_BLACK)
+                .text(r.biomarkerName, rx + 12, rowY + 1, { width: bmCols[0] - 17 });
+              rx += bmCols[0];
+              doc.font("Helvetica-Bold").fontSize(8.5).fillColor(C_BLACK)
+                .text(fmtVal(r.value), rx + 5, rowY + 1, { width: bmCols[1] - 5 });
+              rx += bmCols[1];
+              doc.font("Helvetica").fontSize(8.5).fillColor(C_GREY)
+                .text(r.unit ?? "", rx + 5, rowY + 1, { width: bmCols[2] - 5 });
+              rx += bmCols[2];
+              const refRange = r.referenceMin != null && r.referenceMax != null
+                ? `${r.referenceMin}-${r.referenceMax}`
+                : r.referenceMax != null ? `<${r.referenceMax}` : r.referenceMin != null ? `>${r.referenceMin}` : "-";
+              doc.font("Helvetica").fontSize(8.5).fillColor(C_GREY)
+                .text(refRange, rx + 5, rowY + 1, { width: bmCols[3] - 5 });
+              rx += bmCols[3];
+              doc.font("Helvetica-Bold").fontSize(10).fillColor(trendArrowColor(dir))
+                .text(trendArrowLabel(dir), rx + 5, rowY - 1, { width: bmCols[4] - 5 });
+              doc.save().rect(MARGIN, rowY + 14, CONTENT_W, 0.5).fillColor("#F0F0F0").fill().restore();
+              doc.y = rowY + 16;
+            }
+          }
+          doc.moveDown(0.4);
+        }
+
+        // ── GOALS PROGRESS ────────────────────────
+        const goalItems = goalRows.map((g) => {
+          const curr = latestByBiomarker.get(g.biomarkerName);
+          if (!curr) return null;
+          const pct = g.direction === "increase"
+            ? (g.targetValue > 0 ? Math.min(100, Math.round((curr.value / g.targetValue) * 100)) : 0)
+            : (curr.value > 0 ? Math.min(100, Math.round((g.targetValue / curr.value) * 100)) : 100);
+          return { name: g.biomarkerName, current: curr.value, target: g.targetValue, unit: curr.unit ?? "", pct };
+        }).filter(Boolean) as { name: string; current: number; target: number; unit: string; pct: number }[];
+
+        if (goalItems.length > 0) {
+          sectionTitle("Goals Progress");
+          for (const g of goalItems) {
+            ensureSpace(32);
+            const gY = doc.y;
+            const barColor = g.pct >= 80 ? C_GREEN : g.pct >= 50 ? C_ORANGE : C_RED;
+            doc.font("Helvetica-Bold").fontSize(9).fillColor(C_BLACK)
+              .text(g.name, MARGIN, gY);
+            doc.font("Helvetica").fontSize(8.5).fillColor(C_GREY)
+              .text(`${fmtVal(g.current)} ${g.unit} → target ${fmtVal(g.target)} ${g.unit}`, MARGIN, gY + 12);
+            // Progress bar background
+            const barX = MARGIN + 220;
+            const barW = CONTENT_W - 220 - 40;
+            doc.save().rect(barX, gY + 2, barW, 7).roundedRect(barX, gY + 2, barW, 7, 3.5).fillColor("#E5E7EB").fill().restore();
+            if (g.pct > 0) {
+              doc.save().roundedRect(barX, gY + 2, Math.max(6, barW * g.pct / 100), 7, 3.5).fillColor(barColor).fill().restore();
+            }
+            doc.font("Helvetica-Bold").fontSize(8).fillColor(barColor)
+              .text(`${g.pct}%`, barX + barW + 6, gY + 3);
+            doc.save().rect(MARGIN, gY + 22, CONTENT_W, 0.5).fillColor("#F0F0F0").fill().restore();
+            doc.y = gY + 26;
+          }
+          doc.moveDown(0.4);
+        }
+
+        // ── FOOTER ────────────────────────────────
+        ensureSpace(50);
+        doc.moveDown(0.8);
+        doc.save().rect(MARGIN, doc.y, CONTENT_W, 0.5).fillColor("#E5E7EB").fill().restore();
+        doc.moveDown(0.4);
+        doc.font("Helvetica").fontSize(8).fillColor(C_GREY)
+          .text(
+            `VitalTrack Health Report — Generated ${fmtDate(new Date())}. This report is for personal informational purposes only and is NOT medical advice. Always consult a qualified healthcare professional before making any changes to your health regimen.`,
+            MARGIN,
+            doc.y,
+            { width: CONTENT_W, align: "center" },
+          );
+
+        doc.end();
+      });
+
+      const pdfBuffer = Buffer.concat(chunks);
+      const pdfBase64 = pdfBuffer.toString("base64");
+      const filename = `VitalTrack_Report_${reportDate}.pdf`;
+      res.json({ pdfBase64, filename });
+    } catch (error) {
+      console.error("Error generating health snapshot:", error);
+      res.status(500).json({ error: "Failed to generate health snapshot" });
     }
   });
 

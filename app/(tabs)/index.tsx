@@ -10,6 +10,7 @@ import {
   Platform,
   LayoutAnimation,
   UIManager,
+  Alert,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -21,6 +22,9 @@ import { HealthKitCard } from "@/components/HealthKitCard";
 import ExportBackupSheet from "@/components/ExportBackupSheet";
 import { ConfidenceBadge } from "@/components/ConfidenceBadge";
 import { MedicalDisclaimer } from "@/components/MedicalDisclaimer";
+import { apiRequest } from "@/lib/query-client";
+import * as FileSystem from "expo-file-system";
+import * as Sharing from "expo-sharing";
 
 if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
   UIManager.setLayoutAnimationEnabledExperimental(true);
@@ -71,6 +75,38 @@ export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
   const [exportSheetVisible, setExportSheetVisible] = useState(false);
+  const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
+
+  const generateReport = useCallback(async () => {
+    setReportLoading(true);
+    setReportError(null);
+    try {
+      const res = await apiRequest("POST", "/api/export/health-snapshot", {});
+      const { pdfBase64, filename } = await res.json();
+      const fileUri = `${FileSystem.cacheDirectory}${filename}`;
+      await FileSystem.writeAsStringAsync(fileUri, pdfBase64, {
+        encoding: FileSystem.EncodingType.Base64,
+      });
+      const canShare = await Sharing.isAvailableAsync();
+      if (canShare) {
+        await Sharing.shareAsync(fileUri, {
+          mimeType: "application/pdf",
+          dialogTitle: "Share Health Report",
+          UTI: "com.adobe.pdf",
+        });
+      } else {
+        Alert.alert("Report Ready", `PDF saved as ${filename}. Sharing is not available on this device.`);
+      }
+    } catch (err: any) {
+      const msg = err?.message?.includes("400")
+        ? "Add at least one test session to generate a report."
+        : "Failed to generate report. Please try again.";
+      setReportError(msg);
+    } finally {
+      setReportLoading(false);
+    }
+  }, []);
 
   const {
     data: results,
@@ -228,6 +264,44 @@ export default function DashboardScreen() {
         visible={exportSheetVisible}
         onClose={() => setExportSheetVisible(false)}
       />
+
+      <Pressable
+        style={({ pressed }) => [styles.reportCard, pressed && { opacity: 0.88 }]}
+        onPress={generateReport}
+        disabled={reportLoading}
+        testID="generate-report-button"
+      >
+        <View style={styles.reportCardLeft}>
+          <View style={styles.reportCardIcon}>
+            {reportLoading ? (
+              <ActivityIndicator size="small" color={Colors.textInverse} />
+            ) : (
+              <Feather name="file-text" size={18} color={Colors.textInverse} />
+            )}
+          </View>
+          <View style={styles.reportCardText}>
+            <Text style={styles.reportCardTitle}>
+              {reportLoading ? "Generating your report…" : "Generate Health Summary"}
+            </Text>
+            <Text style={styles.reportCardSubtitle}>
+              {reportLoading ? "Building your PDF, this takes a moment" : "Export a polished PDF to share with your doctor"}
+            </Text>
+          </View>
+        </View>
+        {!reportLoading && (
+          <Feather name="share" size={16} color={Colors.primary} />
+        )}
+      </Pressable>
+
+      {reportError && (
+        <View style={styles.reportError}>
+          <Ionicons name="alert-circle-outline" size={15} color={Colors.statusRed} />
+          <Text style={styles.reportErrorText}>{reportError}</Text>
+          <Pressable onPress={generateReport} hitSlop={8}>
+            <Text style={styles.reportRetry}>Retry</Text>
+          </Pressable>
+        </View>
+      )}
 
       {(storyLoading || healthStoryData || storyError) && (
         <View style={styles.storyCard}>
@@ -753,6 +827,65 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.textTertiary,
     marginTop: 2,
+  },
+  reportCard: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    backgroundColor: Colors.card,
+    borderRadius: 16,
+    padding: 14,
+    marginHorizontal: 20,
+    marginBottom: 12,
+    borderWidth: 1.5,
+    borderColor: Colors.primary + "30",
+  },
+  reportCardLeft: {
+    flexDirection: "row",
+    alignItems: "center",
+    flex: 1,
+    gap: 12,
+  },
+  reportCardIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 11,
+    backgroundColor: Colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  reportCardText: {
+    flex: 1,
+  },
+  reportCardTitle: {
+    fontSize: 15,
+    fontWeight: "700" as const,
+    color: Colors.text,
+  },
+  reportCardSubtitle: {
+    fontSize: 12,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  reportError: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginHorizontal: 20,
+    marginBottom: 12,
+    backgroundColor: Colors.criticalBg,
+    borderRadius: 10,
+    padding: 10,
+  },
+  reportErrorText: {
+    flex: 1,
+    fontSize: 13,
+    color: Colors.statusRed,
+  },
+  reportRetry: {
+    fontSize: 13,
+    fontWeight: "600" as const,
+    color: Colors.primary,
   },
   storyCard: {
     backgroundColor: Colors.card,
