@@ -15,6 +15,7 @@ export interface HKLatestValue {
 }
 
 let AppleHealthKit: any = null;
+let moduleLoadAttempted = false;
 let initialized = false;
 let initError = false;
 
@@ -33,6 +34,8 @@ const PERMISSIONS = {
 function getHKModule(): any | null {
   if (Platform.OS !== "ios") return null;
   if (AppleHealthKit) return AppleHealthKit;
+  if (moduleLoadAttempted) return null;
+  moduleLoadAttempted = true;
   try {
     AppleHealthKit = require("react-native-health").default;
     return AppleHealthKit;
@@ -41,12 +44,17 @@ function getHKModule(): any | null {
   }
 }
 
+export function isModuleAvailable(): boolean {
+  return getHKModule() !== null;
+}
+
+export function isHealthKitReady(): boolean {
+  return !!getHKModule() && initialized && !initError;
+}
+
 export async function requestHealthKitPermissions(): Promise<boolean> {
   const hk = getHKModule();
   if (!hk) return false;
-  // Reset state before every attempt so retries work after denial
-  initError = false;
-  initialized = false;
   return new Promise((resolve) => {
     hk.initHealthKit(PERMISSIONS, (err: string | null) => {
       if (err) {

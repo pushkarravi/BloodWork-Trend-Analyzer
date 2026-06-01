@@ -8,6 +8,8 @@ import {
   ActivityIndicator,
   Platform,
   ScrollView,
+  Alert,
+  Linking,
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -16,6 +18,8 @@ import Colors from "@/constants/colors";
 import { TrendChart } from "@/components/TrendChart";
 import {
   requestHealthKitPermissions,
+  isModuleAvailable,
+  isHealthKitReady,
   getLatestWeight,
   getLatestRestingHR,
   getLastNightSleep,
@@ -45,7 +49,6 @@ interface SparklineModal {
 
 export function HealthKitCard() {
   if (Platform.OS !== "ios") return null;
-
   return <HealthKitCardInner />;
 }
 
@@ -66,10 +69,13 @@ const DEFAULT_UNITS: Record<HKMetric, string> = {
 function HealthKitCardInner() {
   const insets = useSafeAreaInsets();
   const [permitted, setPermitted] = useState<boolean | null>(null);
+  const [connecting, setConnecting] = useState(false);
   const [sparkline, setSparkline] = useState<SparklineModal | null>(null);
   const [tiles, setTiles] = useState<TileData[]>(INITIAL_TILES);
 
-  const setDeniedTiles = useCallback(() => {
+  const moduleAvailable = isModuleAvailable();
+
+  const setNotConnectedTiles = useCallback(() => {
     setTiles((prev) =>
       prev.map((t) => ({
         ...t,
@@ -103,32 +109,46 @@ function HealthKitCardInner() {
   }, []);
 
   const reconnect = useCallback(async () => {
+    setConnecting(true);
     setTiles((prev) => prev.map((t) => ({ ...t, loading: true })));
     const granted = await requestHealthKitPermissions();
     setPermitted(granted);
+    setConnecting(false);
     if (granted) {
       await loadAll();
     } else {
-      setDeniedTiles();
+      setNotConnectedTiles();
+      Alert.alert(
+        "Health Access Required",
+        "To connect Apple Health, go to Settings → Privacy & Security → Health → VitalTrack and enable Read access.",
+        [
+          {
+            text: "Open Settings",
+            onPress: () => Linking.openURL("app-settings:"),
+          },
+          { text: "Cancel", style: "cancel" },
+        ]
+      );
     }
-  }, [loadAll, setDeniedTiles]);
+  }, [loadAll, setNotConnectedTiles]);
 
   useFocusEffect(
     useCallback(() => {
+      if (!moduleAvailable) return;
       let active = true;
       (async () => {
-        setTiles((prev) => prev.map((t) => ({ ...t, loading: true })));
-        const granted = await requestHealthKitPermissions();
-        if (!active) return;
-        setPermitted(granted);
-        if (granted) {
-          await loadAll();
+        if (isHealthKitReady()) {
+          // Already granted — just refresh data, no need to re-request permissions
+          setTiles((prev) => prev.map((t) => ({ ...t, loading: true })));
+          if (active) await loadAll();
         } else {
-          setDeniedTiles();
+          // Not yet connected — show Connect button, don't auto-prompt
+          setNotConnectedTiles();
+          setPermitted(false);
         }
       })();
       return () => { active = false; };
-    }, [loadAll, setDeniedTiles])
+    }, [moduleAvailable, loadAll, setNotConnectedTiles])
   );
 
   const openSparkline = useCallback(async (tile: TileData) => {
@@ -160,6 +180,24 @@ function HealthKitCardInner() {
     }
   };
 
+  // Expo Go / simulator: native module not available
+  if (!moduleAvailable) {
+    return (
+      <View style={styles.card}>
+        <View style={styles.cardHeader}>
+          <View style={styles.cardHeaderLeft}>
+            <Ionicons name="heart-circle-outline" size={16} color={Colors.primary} />
+            <Text style={styles.cardHeaderText}>Apple Health</Text>
+          </View>
+        </View>
+        <View style={styles.unavailableRow}>
+          <Ionicons name="phone-portrait-outline" size={15} color={Colors.textTertiary} />
+          <Text style={styles.unavailableText}>Open on your iPhone to connect Apple Health</Text>
+        </View>
+      </View>
+    );
+  }
+
   return (
     <View style={styles.card}>
       <View style={styles.cardHeader}>
@@ -167,21 +205,32 @@ function HealthKitCardInner() {
           <Ionicons name="heart-circle-outline" size={16} color={Colors.primary} />
           <Text style={styles.cardHeaderText}>Apple Health</Text>
         </View>
+        {permitted === false && !connecting && (
+          <Pressable
+            style={({ pressed }) => [styles.headerConnectBtn, pressed && { opacity: 0.75 }]}
+            onPress={reconnect}
+          >
+            <Text style={styles.headerConnectBtnText}>Connect</Text>
+          </Pressable>
+        )}
+        {connecting && (
+          <ActivityIndicator size="small" color={Colors.primary} />
+        )}
       </View>
 
       <View style={styles.tilesGrid}>
         {tiles.map((tile) => {
           const hasData = tile.latest?.available && tile.latest.value !== null;
-          const isUnavailable = !tile.loading && !hasData;
 
           return (
             <Pressable
               key={tile.metric}
               style={({ pressed }) => [
                 styles.tile,
-                pressed && (hasData || isUnavailable) && { opacity: 0.75 },
+                pressed && hasData && { opacity: 0.75 },
               ]}
-              onPress={hasData ? () => openSparkline(tile) : isUnavailable ? reconnect : undefined}
+              onPress={hasData ? () => openSparkline(tile) : undefined}
+              disabled={!hasData}
             >
               <View style={[styles.tileIconWrap, { backgroundColor: tile.iconColor + "18" }]}>
                 <Ionicons name={tile.icon} size={18} color={tile.iconColor} />
@@ -199,12 +248,7 @@ function HealthKitCardInner() {
                   <Ionicons name="chevron-forward" size={10} color={Colors.textTertiary} style={{ marginTop: 2 }} />
                 </>
               ) : (
-                <>
-                  <Text style={styles.tileNA}>Not available</Text>
-                  <View style={styles.connectTileBtn}>
-                    <Text style={styles.connectTileBtnText}>Connect</Text>
-                  </View>
-                </>
+                <Text style={styles.tileNA}>—</Text>
               )}
             </Pressable>
           );
@@ -282,16 +326,14 @@ const styles = StyleSheet.create({
     textTransform: "uppercase" as const,
     letterSpacing: 0.5,
   },
-  connectTileBtn: {
-    marginTop: 8,
+  headerConnectBtn: {
     backgroundColor: Colors.primary,
     borderRadius: 8,
-    paddingHorizontal: 10,
+    paddingHorizontal: 12,
     paddingVertical: 5,
-    alignSelf: "flex-start" as const,
   },
-  connectTileBtnText: {
-    fontSize: 11,
+  headerConnectBtnText: {
+    fontSize: 12,
     fontWeight: "600" as const,
     color: Colors.textInverse,
   },
@@ -342,10 +384,22 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   tileNA: {
-    fontSize: 12,
+    fontSize: 18,
     color: Colors.textTertiary,
     marginTop: 6,
-    fontStyle: "italic" as const,
+    fontWeight: "300" as const,
+  },
+  unavailableRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingBottom: 14,
+  },
+  unavailableText: {
+    fontSize: 13,
+    color: Colors.textTertiary,
+    flex: 1,
   },
   modalContainer: {
     flex: 1,
