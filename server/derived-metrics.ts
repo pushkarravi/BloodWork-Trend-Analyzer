@@ -53,8 +53,10 @@ const FORMULAS: Record<string, (values: Record<string, number>) => number | null
 
 export async function computeDerivedMetrics(sessionId: number): Promise<void> {
   try {
+    // Fetch existing derived rows for this session (keyed by biomarker name)
+    // so we can skip metrics that are already present and insert only new ones.
     const existingDerived = await db
-      .select()
+      .select({ biomarkerName: bloodTestResults.biomarkerName })
       .from(bloodTestResults)
       .where(
         and(
@@ -62,12 +64,17 @@ export async function computeDerivedMetrics(sessionId: number): Promise<void> {
           eq(bloodTestResults.isDerived, true),
         ),
       );
-    if (existingDerived.length > 0) return;
+    const existingNames = new Set(existingDerived.map((r) => r.biomarkerName));
 
     const sessionResults = await db
       .select()
       .from(bloodTestResults)
-      .where(eq(bloodTestResults.sessionId, sessionId));
+      .where(
+        and(
+          eq(bloodTestResults.sessionId, sessionId),
+          eq(bloodTestResults.isDerived, false),
+        ),
+      );
 
     if (sessionResults.length === 0) return;
 
@@ -81,6 +88,9 @@ export async function computeDerivedMetrics(sessionId: number): Promise<void> {
 
     const derivedResults = [];
     for (const metric of metrics) {
+      // Skip metrics already stored for this session (idempotent)
+      if (existingNames.has(metric.name)) continue;
+
       const required = metric.requiredBiomarkers || [];
       const allPresent = required.every((name) => valueMap[name] != null);
       if (!allPresent) continue;

@@ -1,6 +1,7 @@
 import express from "express";
 import type { Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
+import { runBackfill } from "./backfill";
 import * as fs from "fs";
 import * as path from "path";
 
@@ -251,6 +252,10 @@ function setupErrorHandler(app: express.Application) {
     },
     () => {
       log(`express server serving on port ${port}`);
+
+      runBackfill()
+        .then(() => log("Startup backfill complete."))
+        .catch((err) => log(`Startup backfill failed (non-fatal): ${err?.message ?? err}`));
     },
   );
 })();

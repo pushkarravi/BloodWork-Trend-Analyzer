@@ -8,8 +8,11 @@ import { detectChangeEvents } from "./change-events";
 import { computeSystemScores } from "./system-scores";
 import { computeRiskScores } from "./risk-scores";
 
-async function backfill() {
-  console.log("Starting full backfill of derived metrics, trends, baselines, and change events...\n");
+export async function runBackfill(options: { silent?: boolean } = {}): Promise<void> {
+  const log = options.silent ? () => {} : console.log;
+  const write = options.silent ? () => {} : (s: string) => process.stdout.write(s);
+
+  log("Starting full backfill of derived metrics, trends, baselines, and change events...\n");
 
   const sessions = await db
     .select({
@@ -20,40 +23,39 @@ async function backfill() {
     .from(bloodTestSessions)
     .orderBy(asc(bloodTestSessions.testDate));
 
-  console.log(`Found ${sessions.length} session(s) to process.\n`);
+  log(`Found ${sessions.length} session(s) to process.\n`);
 
   for (const session of sessions) {
     const userId = session.userId;
     if (!userId) {
-      console.log(`Session ${session.id}: no userId, skipping`);
+      log(`Session ${session.id}: no userId, skipping`);
       continue;
     }
     const dateStr = session.testDate.toISOString().split("T")[0];
-    process.stdout.write(`Session ${session.id} (${dateStr}): `);
+    write(`Session ${session.id} (${dateStr}): `);
 
     await computeDerivedMetrics(session.id);
-    process.stdout.write("derived ✓  ");
+    write("derived ✓  ");
 
     await calculateTrends(session.id, userId);
-    process.stdout.write("trends ✓  ");
+    write("trends ✓  ");
 
     await computeBaselines(userId, session.id);
     await detectOutliers(session.id, userId);
-    process.stdout.write("baselines ✓  ");
+    write("baselines ✓  ");
 
     await detectChangeEvents(session.id, userId);
-    process.stdout.write("change-events ✓\n");
+    write("change-events ✓\n");
   }
 
-  // Global passes per distinct user
   const distinctUserIds = [...new Set(sessions.map((s) => s.userId).filter(Boolean))] as string[];
 
-  console.log(`\nRunning global passes for ${distinctUserIds.length} user(s)...`);
+  log(`\nRunning global passes for ${distinctUserIds.length} user(s)...`);
   for (const userId of distinctUserIds) {
     await computeBaselines(userId);
     await computeSystemScores(userId);
     await computeRiskScores(userId);
-    console.log(`  User ${userId.slice(0, 8)}…: baselines ✓  system scores ✓  risk scores ✓`);
+    log(`  User ${userId.slice(0, 8)}…: baselines ✓  system scores ✓  risk scores ✓`);
   }
 
   const [derivedCount] = await db
@@ -69,14 +71,17 @@ async function backfill() {
     .select({ count: sql<number>`count(*)` })
     .from(changeEvents);
 
-  console.log("\n--- Backfill complete ---");
-  console.log(`Derived metric rows : ${derivedCount.count}`);
-  console.log(`Trend snapshot rows : ${trendCount.count}`);
-  console.log(`Change event rows   : ${ceCount.count}`);
-  process.exit(0);
+  log("\n--- Backfill complete ---");
+  log(`Derived metric rows : ${derivedCount.count}`);
+  log(`Trend snapshot rows : ${trendCount.count}`);
+  log(`Change event rows   : ${ceCount.count}`);
 }
 
-backfill().catch((err) => {
-  console.error("Backfill failed:", err);
-  process.exit(1);
-});
+if (require.main === module) {
+  runBackfill()
+    .then(() => process.exit(0))
+    .catch((err) => {
+      console.error("Backfill failed:", err);
+      process.exit(1);
+    });
+}
