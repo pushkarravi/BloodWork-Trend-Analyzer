@@ -220,6 +220,17 @@ export const goals = pgTable("goals", {
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
+export const timelineNarratives = pgTable("timeline_narratives", {
+  id: serial("id").primaryKey(),
+  sessionId: integer("session_id")
+    .notNull()
+    .unique()
+    .references(() => bloodTestSessions.id, { onDelete: "cascade" }),
+  narrativeText: text("narrative_text").notNull(),
+  sentiment: text("sentiment").$type<"improving" | "worsening" | "mixed" | "stable">().notNull().default("stable"),
+  generatedAt: timestamp("generated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
 export const insertUserSchema = createInsertSchema(users).pick({
   email: true,
   passwordHash: true,
@@ -276,3 +287,4 @@ export type ChangeEvent = typeof changeEvents.$inferSelect;
 export type HealthStory = typeof healthStories.$inferSelect;
 export type SessionTag = typeof sessionTags.$inferSelect;
 export type Goal = typeof goals.$inferSelect;
+export type TimelineNarrative = typeof timelineNarratives.$inferSelect;

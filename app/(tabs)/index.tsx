@@ -144,6 +144,11 @@ export default function DashboardScreen() {
     retry: 1,
   });
 
+  const { data: timelineEntries } = useQuery<any[]>({
+    queryKey: ["/api/timeline-narrative"],
+    retry: 1,
+  });
+
   const trendMap = useMemo(() => {
     const map = new Map<string, any>();
     if (trends) {
@@ -346,6 +351,47 @@ export default function DashboardScreen() {
               <MedicalDisclaimer />
             </>
           )}
+        </View>
+      )}
+
+      {timelineEntries && timelineEntries.length > 0 && (
+        <View style={styles.timelineCard}>
+          <View style={styles.timelineHeader}>
+            <Ionicons name="time-outline" size={15} color={Colors.primary} />
+            <Text style={styles.timelineHeaderText}>Health Timeline</Text>
+            <View style={styles.aiBadge}>
+              <Text style={styles.aiBadgeText}>AI</Text>
+            </View>
+          </View>
+          {timelineEntries.slice(0, 2).map((entry: any) => {
+            const sentimentColors: Record<string, string> = {
+              improving: "#2E7D32",
+              worsening: "#C62828",
+              mixed: "#E65100",
+              stable: "#6B7280",
+            };
+            const dotColor = sentimentColors[entry.sentiment] ?? "#6B7280";
+            const dateLabel = new Date(entry.sessionDate).toLocaleDateString("en-US", {
+              month: "long",
+              year: "numeric",
+            });
+            return (
+              <View key={entry.sessionId} style={styles.timelineEntry}>
+                <View style={[styles.timelineDot, { backgroundColor: dotColor }]} />
+                <View style={styles.timelineEntryContent}>
+                  <Text style={styles.timelineEntryDate}>{dateLabel}</Text>
+                  <Text style={styles.timelineEntryText} numberOfLines={2}>{entry.narrativeText}</Text>
+                </View>
+              </View>
+            );
+          })}
+          <Pressable
+            style={({ pressed }) => [styles.viewTimelineButton, pressed && { opacity: 0.8 }]}
+            onPress={() => router.push("/health-timeline")}
+          >
+            <Text style={styles.viewTimelineText}>View Full Health Timeline</Text>
+            <Feather name="arrow-right" size={14} color={Colors.primary} />
+          </Pressable>
         </View>
       )}
 
@@ -959,6 +1005,71 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.cardBorder,
     marginBottom: 8,
     width: "100%",
+  },
+  timelineCard: {
+    backgroundColor: Colors.card,
+    borderRadius: 16,
+    padding: 16,
+    marginHorizontal: 20,
+    marginBottom: 16,
+    borderWidth: 1,
+    borderColor: Colors.primary + "25",
+  },
+  timelineHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 12,
+  },
+  timelineHeaderText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: "600" as const,
+    color: Colors.primary,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.5,
+  },
+  timelineEntry: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    gap: 10,
+    marginBottom: 12,
+  },
+  timelineDot: {
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    marginTop: 3,
+    flexShrink: 0,
+  },
+  timelineEntryContent: {
+    flex: 1,
+  },
+  timelineEntryDate: {
+    fontSize: 13,
+    fontWeight: "700" as const,
+    color: Colors.text,
+    marginBottom: 2,
+  },
+  timelineEntryText: {
+    fontSize: 13,
+    color: Colors.textSecondary,
+    lineHeight: 18,
+  },
+  viewTimelineButton: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    paddingVertical: 10,
+    borderTopWidth: 1,
+    borderTopColor: Colors.cardBorder,
+    marginTop: 4,
+  },
+  viewTimelineText: {
+    fontSize: 13,
+    fontWeight: "600" as const,
+    color: Colors.primary,
   },
   updatesCard: {
     backgroundColor: Colors.card,

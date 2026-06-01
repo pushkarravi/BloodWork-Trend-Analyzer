@@ -12,6 +12,7 @@ import { computeRiskScores } from "./risk-scores";
 import { computeBaselines, detectOutliers } from "./baselines";
 import { detectChangeEvents } from "./change-events";
 import { generateHealthStory, getLatestHealthStory } from "./health-story";
+import { generateTimelineNarrative, getAllTimelineNarratives } from "./timeline-narrative";
 import { getOrCreateExplanation, getSystemCategory } from "./ai-explanation";
 import { db } from "./db";
 import {
@@ -743,6 +744,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
       generateHealthStory(session.id).catch((e) =>
         console.error("Health story generation failed:", e),
       );
+      generateTimelineNarrative(session.id).catch((e) =>
+        console.error("Timeline narrative generation failed:", e),
+      );
 
       const allResults = await storage.getResultsBySession(session.id);
       res.status(201).json({ ...session, results: allResults });
@@ -1130,6 +1134,16 @@ Return ONLY valid JSON:
     } catch (error) {
       console.error("Error fetching health story:", error);
       res.status(500).json({ error: "Failed to fetch health story" });
+    }
+  });
+
+  app.get("/api/timeline-narrative", async (req: Request, res: Response) => {
+    try {
+      const entries = await getAllTimelineNarratives(req.userId);
+      res.json(entries);
+    } catch (error) {
+      console.error("Error fetching timeline narratives:", error);
+      res.status(500).json({ error: "Failed to fetch timeline narratives" });
     }
   });
 
