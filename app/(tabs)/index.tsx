@@ -23,7 +23,7 @@ import ExportBackupSheet from "@/components/ExportBackupSheet";
 import { ConfidenceBadge } from "@/components/ConfidenceBadge";
 import { MedicalDisclaimer } from "@/components/MedicalDisclaimer";
 import { apiRequest } from "@/lib/query-client";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 
 if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {

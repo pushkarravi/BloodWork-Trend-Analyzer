@@ -1,5 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
-import * as FileSystem from "expo-file-system";
+import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 import * as TaskManager from "expo-task-manager";
 import * as BackgroundFetch from "expo-background-fetch";
@@ -137,7 +137,10 @@ async function runBackgroundBackup(): Promise<BackgroundFetch.BackgroundFetchRes
   }
 }
 
-TaskManager.defineTask(AUTO_BACKUP_TASK, runBackgroundBackup);
+try {
+  TaskManager.defineTask(AUTO_BACKUP_TASK, runBackgroundBackup);
+} catch {
+}
 
 const BACKGROUND_FETCH_INTERVAL_SECONDS = 60 * 60 * 6;
 
