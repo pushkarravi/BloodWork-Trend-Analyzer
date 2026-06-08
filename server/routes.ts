@@ -239,7 +239,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
     res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
 
     if (!userId) {
-      return res.json({ exportVersion: "1.0", exportedAt: new Date().toISOString(), sessions: [], goals: [], trends: [] });
+      return res.json({ exportVersion: "2.0", exportedAt: new Date().toISOString(), sessions: [], goals: [], trends: [] });
     }
 
     try {
@@ -274,7 +274,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const trendRows = await db.select().from(trendSnapshots).where(eq(trendSnapshots.userId, userId));
 
       const envelope = {
-        exportVersion: "1.0",
+        exportVersion: "2.0",
         exportedAt: new Date().toISOString(),
         userId,
         backupToken: signBackupToken(userId),
@@ -388,7 +388,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         (a.biomarkerCategory ?? "").localeCompare(b.biomarkerCategory ?? ""),
       );
 
-      const scores = await db.select().from(systemScores).where(eq(systemScores.userId, userId));
+      const [scores, rawGoals] = await Promise.all([
+        db.select().from(systemScores).where(eq(systemScores.userId, userId)),
+        db.select().from(goals).where(eq(goals.userId, userId)),
+      ]);
+      const enrichedGoals = await enrichGoals(rawGoals, userId);
       const allSessions = await db
         .select()
         .from(bloodTestSessions)
@@ -444,7 +448,23 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ).join("")
         ).join("");
 
-      const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>VitalTrack Health Report</title><style>body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;padding:32px;color:#1a1a1a;background:#fff;}h1{color:#1B5E3F;font-size:26px;margin-bottom:4px;}.subtitle{color:#6B7280;font-size:14px;margin-bottom:20px;}.section-title{font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#1B5E3F;margin-bottom:10px;margin-top:28px;}table{width:100%;border-collapse:collapse;font-size:14px;}th{padding:10px 12px;text-align:left;background:#1B5E3F;color:#fff;font-weight:600;}.footer{margin-top:40px;font-size:11px;color:#9CA3AF;text-align:center;border-top:1px solid #eee;padding-top:16px;}</style></head><body><h1>VitalTrack Health Report</h1><div class="subtitle">Generated ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })} &nbsp;•&nbsp; ${allSessions.length} session${allSessions.length !== 1 ? "s" : ""} tracked${latestSession ? ` &nbsp;•&nbsp; Latest: ${new Date(latestSession.testDate).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}${latestSession.labName ? ` (${latestSession.labName})` : ""}` : ""}</div>${phenoAgeNote}${scores.length > 0 ? `<div class="section-title">System Health Scores</div><table><tr><th>System</th><th>Score</th></tr>${scoreRows}</table>` : ""}${latestResults.length > 0 ? `<div class="section-title">Latest Value Per Biomarker (${latestResults.length} tracked)</div><table><tr><th>Biomarker</th><th>Value</th><th>Unit</th><th>Reference Range</th><th>Status</th></tr>${resultRows}</table>` : "<p style='color:#888;'>No results to display.</p>"}<div class="footer">VitalTrack — Personal health tracking. This report is for informational purposes only and is not medical advice.</div></body></html>`;
+      const fmtGoalValue = (value: unknown, unit?: string | null) => {
+        const numeric = typeof value === "number" ? value : Number(value);
+        if (!Number.isFinite(numeric)) return "—";
+        return `${numeric % 1 === 0 ? numeric : numeric.toFixed(2)}${unit ? ` ${unit}` : ""}`;
+      };
+      const goalRowsHtml = enrichedGoals
+        .filter((g) => g.currentValue != null || g.startValue != null)
+        .map((g) => {
+          const pct = Math.max(0, Math.min(100, Math.round(g.progressPercent ?? 0)));
+          const barColor = g.status === "completed" || g.isComplete ? "#2E7D32" : pct >= 60 ? "#E65100" : "#1B5E3F";
+          const deadline = g.deadline ? new Date(g.deadline).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }) : "—";
+          const remaining = g.remainingDelta == null ? "—" : fmtGoalValue(g.remainingDelta, g.unit ?? g.currentUnit);
+          return `<tr><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${g.biomarkerName}<div style="color:#888;font-size:12px;margin-top:2px;">${g.status}${g.notes ? ` · ${g.notes}` : ""}</div></td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${fmtGoalValue(g.currentValue, g.currentUnit ?? g.unit)}</td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${fmtGoalValue(g.targetValue, g.unit ?? g.currentUnit)}</td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;">${remaining}</td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;"><div style="background:#E5E7EB;border-radius:999px;height:8px;width:100%;"><div style="height:8px;border-radius:999px;width:${pct}%;background:${barColor};"></div></div><div style="font-weight:700;color:${barColor};font-size:12px;margin-top:3px;">${pct}%</div></td><td style="padding:8px 12px;border-bottom:1px solid #f0f0f0;color:#888;">${deadline}</td></tr>`;
+        })
+        .join("");
+
+      const html = `<!DOCTYPE html><html><head><meta charset="UTF-8"/><title>VitalTrack Health Report</title><style>body{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:0;padding:32px;color:#1a1a1a;background:#fff;}h1{color:#1B5E3F;font-size:26px;margin-bottom:4px;}.subtitle{color:#6B7280;font-size:14px;margin-bottom:20px;}.section-title{font-size:14px;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:#1B5E3F;margin-bottom:10px;margin-top:28px;}table{width:100%;border-collapse:collapse;font-size:14px;}th{padding:10px 12px;text-align:left;background:#1B5E3F;color:#fff;font-weight:600;}.footer{margin-top:40px;font-size:11px;color:#9CA3AF;text-align:center;border-top:1px solid #eee;padding-top:16px;}</style></head><body><h1>VitalTrack Health Report</h1><div class="subtitle">Generated ${new Date().toLocaleDateString("en-US", { year: "numeric", month: "long", day: "numeric" })} &nbsp;•&nbsp; ${allSessions.length} session${allSessions.length !== 1 ? "s" : ""} tracked${latestSession ? ` &nbsp;•&nbsp; Latest: ${new Date(latestSession.testDate).toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}${latestSession.labName ? ` (${latestSession.labName})` : ""}` : ""}</div>${phenoAgeNote}${scores.length > 0 ? `<div class="section-title">System Health Scores</div><table><tr><th>System</th><th>Score</th></tr>${scoreRows}</table>` : ""}${goalRowsHtml ? `<div class="section-title">Goal Progress</div><table><tr><th>Goal</th><th>Current</th><th>Target</th><th>Remaining</th><th>Progress</th><th>Deadline</th></tr>${goalRowsHtml}</table>` : ""}${latestResults.length > 0 ? `<div class="section-title">Latest Value Per Biomarker (${latestResults.length} tracked)</div><table><tr><th>Biomarker</th><th>Value</th><th>Unit</th><th>Reference Range</th><th>Status</th></tr>${resultRows}</table>` : "<p style='color:#888;'>No results to display.</p>"}<div class="footer">VitalTrack — Personal health tracking. This report is for informational purposes only and is not medical advice.</div></body></html>`;
 
       res.setHeader("Content-Type", "text/html");
       res.send(html);
@@ -542,7 +562,21 @@ export async function registerRoutes(app: Express): Promise<Server> {
         for (const g of importGoals) {
           if (!g.biomarkerName || g.targetValue == null || !g.direction) continue;
           if (existingGoalNames.has(g.biomarkerName)) continue;
-          await db.insert(goals).values({ userId, biomarkerName: g.biomarkerName, targetValue: Number(g.targetValue), direction: g.direction as "increase" | "decrease" });
+          const deadline = g.deadline ? new Date(g.deadline) : null;
+          const startDate = g.startDate ? new Date(g.startDate) : null;
+          await db.insert(goals).values({
+            userId,
+            biomarkerName: String(g.biomarkerName),
+            targetValue: Number(g.targetValue),
+            direction: g.direction === "increase" ? "increase" : "decrease",
+            startValue: g.startValue == null ? null : Number(g.startValue),
+            startDate: startDate && !Number.isNaN(startDate.getTime()) ? startDate : null,
+            deadline: deadline && !Number.isNaN(deadline.getTime()) ? deadline : null,
+            unit: typeof g.unit === "string" ? g.unit : null,
+            notes: typeof g.notes === "string" ? g.notes : null,
+            status: normalizeGoalStatus(g.status),
+            updatedAt: new Date(),
+          });
           existingGoalNames.add(g.biomarkerName);
         }
       }
@@ -663,7 +697,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.get("/api/sessions/:id", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(String(req.params.id), 10);
       const session = await storage.getSession(id, req.userId);
       if (!session) return res.status(404).json({ error: "Session not found" });
       const results = await storage.getResultsBySession(id);
@@ -758,7 +792,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
   app.delete("/api/sessions/:id", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(String(req.params.id), 10);
       const session = await storage.getSession(id, req.userId);
       if (!session) return res.status(404).json({ error: "Session not found" });
       await storage.deleteSession(id);
@@ -1149,7 +1183,7 @@ Return ONLY valid JSON:
 
   app.patch("/api/results/:id/confirm-outlier", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(String(req.params.id), 10);
       if (isNaN(id)) return res.status(400).json({ error: "Invalid result id" });
       const result = await db
         .update(bloodTestResults)
@@ -1171,7 +1205,7 @@ Return ONLY valid JSON:
 
   app.patch("/api/results/:id/dismiss-outlier", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(String(req.params.id), 10);
       if (isNaN(id)) return res.status(400).json({ error: "Invalid result id" });
       const result = await db
         .update(bloodTestResults)
@@ -1210,7 +1244,7 @@ Return ONLY valid JSON:
 
   app.get("/api/sessions/:id/tags", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(String(req.params.id), 10);
       const session = await storage.getSession(id, req.userId);
       if (!session) return res.status(404).json({ error: "Session not found" });
       const tags = await db.select().from(sessionTags).where(eq(sessionTags.sessionId, id));
@@ -1222,7 +1256,7 @@ Return ONLY valid JSON:
 
   app.post("/api/sessions/:id/tags", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(String(req.params.id), 10);
       const session = await storage.getSession(id, req.userId);
       if (!session) return res.status(404).json({ error: "Session not found" });
       const { tag } = req.body;
@@ -1250,6 +1284,103 @@ Return ONLY valid JSON:
     }
   });
 
+  const parseOptionalNumber = (value: unknown): number | null => {
+    if (value === undefined || value === null || value === "") return null;
+    const parsed = typeof value === "number" ? value : Number(value);
+    return Number.isFinite(parsed) ? parsed : null;
+  };
+
+  const parseOptionalDate = (value: unknown): Date | null => {
+    if (!value) return null;
+    const parsed = new Date(String(value));
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  };
+
+  const normalizeGoalStatus = (value: unknown): "active" | "completed" | "paused" =>
+    value === "completed" || value === "paused" ? value : "active";
+
+  const getBiomarkerGoalHistory = async (userId: string, biomarkerName: string) =>
+    db
+      .select({
+        value: bloodTestResults.value,
+        unit: bloodTestResults.unit,
+        testDate: bloodTestSessions.testDate,
+      })
+      .from(bloodTestResults)
+      .innerJoin(bloodTestSessions, eq(bloodTestResults.sessionId, bloodTestSessions.id))
+      .where(and(eq(bloodTestSessions.userId, userId), eq(bloodTestResults.biomarkerName, biomarkerName)))
+      .orderBy(desc(bloodTestSessions.testDate));
+
+  const calculateGoalProgress = (goal: any, latest: any | null, baseline: any | null) => {
+    const currentValue = latest?.value ?? null;
+    const currentUnit = latest?.unit ?? goal.unit ?? "";
+    const currentDate = latest?.testDate ?? null;
+    const startValue = goal.startValue ?? baseline?.value ?? null;
+    const startDate = goal.startDate ?? baseline?.testDate ?? null;
+    const targetValue = Number(goal.targetValue);
+
+    if (currentValue == null || !Number.isFinite(targetValue)) {
+      return {
+        ...goal,
+        currentValue: null,
+        currentUnit,
+        currentDate,
+        startValue,
+        startDate,
+        progressPercent: null,
+        remainingDelta: null,
+        isComplete: false,
+        daysRemaining: goal.deadline ? Math.ceil((new Date(goal.deadline).getTime() - Date.now()) / 86_400_000) : null,
+      };
+    }
+
+    const isComplete = goal.direction === "increase" ? currentValue >= targetValue : currentValue <= targetValue;
+    let progressPercent = 0;
+
+    if (startValue != null && Number.isFinite(Number(startValue))) {
+      const start = Number(startValue);
+      const denominator = goal.direction === "increase" ? targetValue - start : start - targetValue;
+      if (denominator > 0) {
+        const numerator = goal.direction === "increase" ? currentValue - start : start - currentValue;
+        progressPercent = Math.round(Math.max(0, Math.min(100, (numerator / denominator) * 100)));
+      } else {
+        progressPercent = isComplete ? 100 : 0;
+      }
+    } else {
+      progressPercent = goal.direction === "increase"
+        ? (targetValue > 0 ? Math.round(Math.max(0, Math.min(100, (currentValue / targetValue) * 100))) : isComplete ? 100 : 0)
+        : (currentValue > 0 ? Math.round(Math.max(0, Math.min(100, (targetValue / currentValue) * 100))) : isComplete ? 100 : 0);
+    }
+
+    return {
+      ...goal,
+      currentValue,
+      currentUnit,
+      currentDate,
+      startValue,
+      startDate,
+      progressPercent: isComplete ? 100 : progressPercent,
+      remainingDelta: isComplete ? 0 : Math.abs(currentValue - targetValue),
+      isComplete,
+      daysRemaining: goal.deadline ? Math.ceil((new Date(goal.deadline).getTime() - Date.now()) / 86_400_000) : null,
+    };
+  };
+
+  const enrichGoals = async (goalRows: any[], userId: string) => {
+    const uniqueNames = Array.from(new Set(goalRows.map((g) => g.biomarkerName)));
+    const historyByName = new Map<string, any[]>();
+    await Promise.all(uniqueNames.map(async (name) => {
+      historyByName.set(name, await getBiomarkerGoalHistory(userId, name));
+    }));
+
+    return goalRows.map((goal) => {
+      const history = historyByName.get(goal.biomarkerName) ?? [];
+      const latest = history[0] ?? null;
+      const baseline = history[history.length - 1] ?? null;
+      return calculateGoalProgress(goal, latest, baseline);
+    });
+  };
+
   app.get("/api/goals", async (req: Request, res: Response) => {
     try {
       const all = await db
@@ -1257,39 +1388,97 @@ Return ONLY valid JSON:
         .from(goals)
         .where(eq(goals.userId, req.userId))
         .orderBy(desc(goals.createdAt));
-      res.json(all);
+      res.json(await enrichGoals(all, req.userId));
     } catch (error) {
+      console.error("Error fetching goals:", error);
       res.status(500).json({ error: "Failed to fetch goals" });
     }
   });
 
   app.post("/api/goals", async (req: Request, res: Response) => {
     try {
-      const { biomarkerName, targetValue, direction } = req.body;
-      if (!biomarkerName || targetValue == null || !direction) {
+      const { biomarkerName, targetValue, direction, deadline, unit, notes, status } = req.body;
+      const cleanedName = typeof biomarkerName === "string" ? biomarkerName.trim() : "";
+      const parsedTarget = parseOptionalNumber(targetValue);
+      if (!cleanedName || parsedTarget == null || !direction) {
         return res.status(400).json({ error: "biomarkerName, targetValue, and direction are required" });
       }
       if (direction !== "increase" && direction !== "decrease") {
         return res.status(400).json({ error: "direction must be 'increase' or 'decrease'" });
       }
+
+      const history = await getBiomarkerGoalHistory(req.userId, cleanedName);
+      const latest = history[0] ?? null;
+      const providedStartValue = parseOptionalNumber(req.body.startValue);
+      const providedStartDate = parseOptionalDate(req.body.startDate);
+      const parsedDeadline = parseOptionalDate(deadline);
+
       const [created] = await db
         .insert(goals)
         .values({
           userId: req.userId,
-          biomarkerName,
-          targetValue: parseFloat(targetValue),
+          biomarkerName: cleanedName,
+          targetValue: parsedTarget,
           direction: direction as "increase" | "decrease",
+          startValue: providedStartValue ?? latest?.value ?? null,
+          startDate: providedStartDate ?? latest?.testDate ?? null,
+          deadline: parsedDeadline,
+          unit: typeof unit === "string" && unit.trim() ? unit.trim() : latest?.unit ?? null,
+          notes: typeof notes === "string" && notes.trim() ? notes.trim() : null,
+          status: normalizeGoalStatus(status),
+          updatedAt: new Date(),
         })
         .returning();
-      res.status(201).json(created);
+      const [enriched] = await enrichGoals([created], req.userId);
+      res.status(201).json(enriched);
     } catch (error) {
+      console.error("Error creating goal:", error);
       res.status(500).json({ error: "Failed to create goal" });
+    }
+  });
+
+  app.patch("/api/goals/:id", async (req: Request, res: Response) => {
+    try {
+      const id = parseInt(String(req.params.id), 10);
+      if (!Number.isFinite(id)) return res.status(400).json({ error: "Invalid goal id" });
+
+      const updates: Record<string, unknown> = { updatedAt: new Date() };
+      if (typeof req.body.biomarkerName === "string") updates.biomarkerName = req.body.biomarkerName.trim();
+      if (req.body.targetValue !== undefined) {
+        const parsedTarget = parseOptionalNumber(req.body.targetValue);
+        if (parsedTarget == null) return res.status(400).json({ error: "targetValue must be a number" });
+        updates.targetValue = parsedTarget;
+      }
+      if (req.body.direction !== undefined) {
+        if (req.body.direction !== "increase" && req.body.direction !== "decrease") {
+          return res.status(400).json({ error: "direction must be 'increase' or 'decrease'" });
+        }
+        updates.direction = req.body.direction;
+      }
+      if (req.body.startValue !== undefined) updates.startValue = parseOptionalNumber(req.body.startValue);
+      if (req.body.startDate !== undefined) updates.startDate = parseOptionalDate(req.body.startDate);
+      if (req.body.deadline !== undefined) updates.deadline = parseOptionalDate(req.body.deadline);
+      if (req.body.unit !== undefined) updates.unit = typeof req.body.unit === "string" && req.body.unit.trim() ? req.body.unit.trim() : null;
+      if (req.body.notes !== undefined) updates.notes = typeof req.body.notes === "string" && req.body.notes.trim() ? req.body.notes.trim() : null;
+      if (req.body.status !== undefined) updates.status = normalizeGoalStatus(req.body.status);
+
+      const [updated] = await db
+        .update(goals)
+        .set(updates as any)
+        .where(and(eq(goals.id, id), eq(goals.userId, req.userId)))
+        .returning();
+      if (!updated) return res.status(404).json({ error: "Goal not found" });
+      const [enriched] = await enrichGoals([updated], req.userId);
+      res.json(enriched);
+    } catch (error) {
+      console.error("Error updating goal:", error);
+      res.status(500).json({ error: "Failed to update goal" });
     }
   });
 
   app.delete("/api/goals/:id", async (req: Request, res: Response) => {
     try {
-      const id = parseInt(req.params.id);
+      const id = parseInt(String(req.params.id), 10);
       await db.delete(goals).where(and(eq(goals.id, id), eq(goals.userId, req.userId)));
       res.status(204).send();
     } catch (error) {
@@ -1371,6 +1560,7 @@ Return ONLY valid JSON:
       ]);
       const trendMap = new Map<string, typeof trendRows[0]>();
       for (const t of trendRows) trendMap.set(t.biomarkerName, t);
+      const enrichedGoalRows = await enrichGoals(goalRows, userId);
 
       // ── Phenotypic Age ──────────────────────────
       const bm = (name: string) => latestByBiomarker.get(name)?.value ?? null;
@@ -1662,36 +1852,38 @@ Return ONLY valid JSON:
         }
 
         // ── GOALS PROGRESS ────────────────────────
-        const goalItems = goalRows.map((g) => {
-          const curr = latestByBiomarker.get(g.biomarkerName);
-          if (!curr) return null;
-          const pct = g.direction === "increase"
-            ? (g.targetValue > 0 ? Math.min(100, Math.round((curr.value / g.targetValue) * 100)) : 0)
-            : (curr.value > 0 ? Math.min(100, Math.round((g.targetValue / curr.value) * 100)) : 100);
-          return { name: g.biomarkerName, current: curr.value, target: g.targetValue, unit: curr.unit ?? "", pct };
-        }).filter(Boolean) as { name: string; current: number; target: number; unit: string; pct: number }[];
+        const goalItems = enrichedGoalRows.filter((g) => g.currentValue != null || g.startValue != null);
 
         if (goalItems.length > 0) {
           sectionTitle("Goals Progress");
           for (const g of goalItems) {
-            ensureSpace(32);
+            ensureSpace(g.notes ? 54 : 44);
             const gY = doc.y;
-            const barColor = g.pct >= 80 ? C_GREEN : g.pct >= 50 ? C_ORANGE : C_RED;
+            const pct = Math.max(0, Math.min(100, Math.round(g.progressPercent ?? 0)));
+            const barColor = g.status === "completed" || g.isComplete ? C_GREEN : pct >= 60 ? C_ORANGE : C_RED;
+            const unit = g.unit ?? g.currentUnit ?? "";
+            const deadline = g.deadline ? ` • Deadline: ${fmtDate(g.deadline)}` : "";
+            const remaining = g.remainingDelta == null ? "—" : `${fmtVal(g.remainingDelta)} ${unit}`.trim();
             doc.font("Helvetica-Bold").fontSize(9).fillColor(C_BLACK)
-              .text(g.name, MARGIN, gY);
+              .text(g.biomarkerName, MARGIN, gY);
             doc.font("Helvetica").fontSize(8.5).fillColor(C_GREY)
-              .text(`${fmtVal(g.current)} ${g.unit} → target ${fmtVal(g.target)} ${g.unit}`, MARGIN, gY + 12);
-            // Progress bar background
-            const barX = MARGIN + 220;
-            const barW = CONTENT_W - 220 - 40;
-            doc.save().rect(barX, gY + 2, barW, 7).roundedRect(barX, gY + 2, barW, 7, 3.5).fillColor("#E5E7EB").fill().restore();
-            if (g.pct > 0) {
-              doc.save().roundedRect(barX, gY + 2, Math.max(6, barW * g.pct / 100), 7, 3.5).fillColor(barColor).fill().restore();
+              .text(`Current ${g.currentValue == null ? "—" : `${fmtVal(g.currentValue)} ${g.currentUnit ?? unit}`.trim()} → target ${fmtVal(g.targetValue)} ${unit} • Remaining ${remaining}${deadline}`, MARGIN, gY + 12, { width: 214 });
+            if (g.notes) {
+              doc.font("Helvetica-Oblique").fontSize(8).fillColor(C_GREY)
+                .text(g.notes, MARGIN, gY + 25, { width: 214 });
+            }
+            const barX = MARGIN + 230;
+            const barW = CONTENT_W - 230 - 42;
+            doc.save().roundedRect(barX, gY + 2, barW, 7, 3.5).fillColor("#E5E7EB").fill().restore();
+            if (pct > 0) {
+              doc.save().roundedRect(barX, gY + 2, Math.max(6, barW * pct / 100), 7, 3.5).fillColor(barColor).fill().restore();
             }
             doc.font("Helvetica-Bold").fontSize(8).fillColor(barColor)
-              .text(`${g.pct}%`, barX + barW + 6, gY + 3);
-            doc.save().rect(MARGIN, gY + 22, CONTENT_W, 0.5).fillColor("#F0F0F0").fill().restore();
-            doc.y = gY + 26;
+              .text(`${pct}%`, barX + barW + 6, gY + 3);
+            doc.font("Helvetica").fontSize(7.5).fillColor(C_GREY)
+              .text(g.status, barX, gY + 14, { width: barW, align: "right" });
+            doc.save().rect(MARGIN, gY + (g.notes ? 42 : 32), CONTENT_W, 0.5).fillColor("#F0F0F0").fill().restore();
+            doc.y = gY + (g.notes ? 46 : 36);
           }
           doc.moveDown(0.4);
         }

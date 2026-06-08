@@ -85,8 +85,43 @@ type Goal = {
   id: number;
   biomarkerName: string;
   targetValue: number;
-  direction: string;
+  direction: "increase" | "decrease";
+  startValue?: number | null;
+  startDate?: string | null;
+  deadline?: string | null;
+  unit?: string | null;
+  notes?: string | null;
+  status?: "active" | "completed" | "paused";
+  currentValue?: number | null;
+  currentUnit?: string | null;
+  currentDate?: string | null;
+  progressPercent?: number | null;
+  remainingDelta?: number | null;
+  isComplete?: boolean;
+  daysRemaining?: number | null;
 };
+
+function formatGoalValue(value?: number | null, unit?: string | null): string {
+  if (value == null || !Number.isFinite(value)) return "—";
+  const formatted = value % 1 === 0 ? value.toFixed(0) : value.toFixed(1);
+  return `${formatted}${unit ? ` ${unit}` : ""}`;
+}
+
+function formatGoalDate(date?: string | null): string | null {
+  if (!date) return null;
+  const parsed = new Date(date);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
+}
+
+function goalDeadlineLabel(goal: Goal): string | null {
+  if (!goal.deadline) return null;
+  const dateText = formatGoalDate(goal.deadline);
+  if (goal.daysRemaining == null || !dateText) return dateText;
+  if (goal.daysRemaining < 0) return `${dateText} · overdue`;
+  if (goal.daysRemaining === 0) return `${dateText} · due today`;
+  return `${dateText} · ${goal.daysRemaining} day${goal.daysRemaining === 1 ? "" : "s"} left`;
+}
 
 function RiskBar({ score }: { score: number }) {
   const pct = Math.min((score / 2) * 100, 100);
@@ -117,57 +152,78 @@ export default function InsightsScreen() {
 
   const qc = useQueryClient();
   const { data: goalsList = [] } = useQuery<Goal[]>({ queryKey: ["/api/goals"] });
-  const { data: allResults = [] } = useQuery<any[]>({ queryKey: ["/api/results"] });
-
-  const latestByBiomarker = React.useMemo(() => {
-    const map: Record<string, any> = {};
-    for (const r of allResults) {
-      const existing = map[r.biomarkerName];
-      if (!existing || new Date(r.testDate) > new Date(existing.testDate)) {
-        map[r.biomarkerName] = r;
-      }
-    }
-    return map;
-  }, [allResults]);
 
   const [showGoalModal, setShowGoalModal] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [goalBiomarker, setGoalBiomarker] = useState("");
   const [goalTarget, setGoalTarget] = useState("");
   const [goalDirection, setGoalDirection] = useState<"increase" | "decrease">("increase");
+  const [goalDeadline, setGoalDeadline] = useState("");
+  const [goalNotes, setGoalNotes] = useState("");
 
-  const createGoalMutation = useMutation({
+  const resetGoalForm = () => {
+    setEditingGoal(null);
+    setGoalBiomarker("");
+    setGoalTarget("");
+    setGoalDirection("increase");
+    setGoalDeadline("");
+    setGoalNotes("");
+  };
+
+  const openNewGoal = () => {
+    resetGoalForm();
+    setShowGoalModal(true);
+  };
+
+  const openEditGoal = (goal: Goal) => {
+    setEditingGoal(goal);
+    setGoalBiomarker(goal.biomarkerName);
+    setGoalTarget(String(goal.targetValue));
+    setGoalDirection(goal.direction);
+    setGoalDeadline(goal.deadline ? new Date(goal.deadline).toISOString().split("T")[0] : "");
+    setGoalNotes(goal.notes ?? "");
+    setShowGoalModal(true);
+  };
+
+  const closeGoalModal = () => {
+    setShowGoalModal(false);
+    resetGoalForm();
+  };
+
+  const saveGoalMutation = useMutation({
     mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/goals", {
+      const payload = {
         biomarkerName: goalBiomarker.trim(),
         targetValue: parseFloat(goalTarget),
         direction: goalDirection,
-      });
+        deadline: goalDeadline.trim() || null,
+        notes: goalNotes.trim() || null,
+      };
+      const res = await apiRequest(
+        editingGoal ? "PATCH" : "POST",
+        editingGoal ? `/api/goals/${editingGoal.id}` : "/api/goals",
+        payload,
+      );
       return res.json();
     },
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["/api/goals"] });
-      setShowGoalModal(false);
-      setGoalBiomarker("");
-      setGoalTarget("");
-      setGoalDirection("increase");
+      closeGoalModal();
     },
+  });
+
+  const updateGoalStatusMutation = useMutation({
+    mutationFn: async ({ id, status }: { id: number; status: "active" | "completed" | "paused" }) => {
+      const res = await apiRequest("PATCH", `/api/goals/${id}`, { status });
+      return res.json();
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["/api/goals"] }),
   });
 
   const deleteGoalMutation = useMutation({
     mutationFn: (id: number) => apiRequest("DELETE", `/api/goals/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["/api/goals"] }),
   });
-
-  const goalProgress = (goal: Goal): number => {
-    const latest = latestByBiomarker[goal.biomarkerName];
-    if (!latest) return 0;
-    const current = latest.value as number;
-    if (goal.direction === "increase") {
-      return Math.min((current / goal.targetValue) * 100, 100);
-    }
-    if (current <= goal.targetValue) return 100;
-    return Math.min((goal.targetValue / current) * 100, 100);
-  };
 
   const topInWeb = Platform.OS === "web" ? insets.top + 67 : insets.top + 16;
 
@@ -313,7 +369,7 @@ export default function InsightsScreen() {
       <View style={styles.section}>
         <View style={styles.goalSectionHeader}>
           <Text style={styles.sectionTitle}>Goals</Text>
-          <Pressable style={styles.newGoalBtn} onPress={() => setShowGoalModal(true)}>
+          <Pressable style={styles.newGoalBtn} onPress={openNewGoal}>
             <Ionicons name="add" size={16} color={Colors.primary} />
             <Text style={styles.newGoalBtnText}>New Goal</Text>
           </Pressable>
@@ -327,14 +383,20 @@ export default function InsightsScreen() {
           </View>
         ) : (
           goalsList.map((goal) => {
-            const latest = latestByBiomarker[goal.biomarkerName];
-            const pct = goalProgress(goal);
-            const barColor = pct >= 100 ? Colors.statusGreen : pct >= 60 ? Colors.warning : Colors.primary;
+            const pct = Math.max(0, Math.min(100, Math.round(goal.progressPercent ?? 0)));
+            const barColor = goal.status === "paused" ? Colors.textTertiary : pct >= 100 || goal.isComplete ? Colors.statusGreen : pct >= 60 ? Colors.warning : Colors.primary;
+            const deadline = goalDeadlineLabel(goal);
+            const status = goal.status ?? (goal.isComplete ? "completed" : "active");
             return (
               <View key={goal.id} style={styles.goalCard}>
                 <View style={styles.goalCardHeader}>
                   <View style={styles.goalCardLeft}>
-                    <Text style={styles.goalBiomarker}>{goal.biomarkerName}</Text>
+                    <View style={styles.goalTitleRow}>
+                      <Text style={styles.goalBiomarker}>{goal.biomarkerName}</Text>
+                      <View style={[styles.goalStatusPill, status === "completed" && styles.goalStatusComplete, status === "paused" && styles.goalStatusPaused]}>
+                        <Text style={[styles.goalStatusText, status === "completed" && styles.goalStatusTextComplete]}>{status}</Text>
+                      </View>
+                    </View>
                     <View style={styles.goalDirectionPill}>
                       <Ionicons
                         name={goal.direction === "increase" ? "trending-up" : "trending-down"}
@@ -342,40 +404,73 @@ export default function InsightsScreen() {
                         color={goal.direction === "increase" ? Colors.statusGreen : Colors.statusRed}
                       />
                       <Text style={[styles.goalDirectionText, { color: goal.direction === "increase" ? Colors.statusGreen : Colors.statusRed }]}>
-                        {goal.direction === "increase" ? "Increase" : "Decrease"} to {goal.targetValue}
+                        {goal.direction === "increase" ? "Increase" : "Decrease"} to {formatGoalValue(goal.targetValue, goal.unit ?? goal.currentUnit)}
                       </Text>
                     </View>
                   </View>
                   <View style={styles.goalCardRight}>
-                    {latest ? (
-                      <Text style={styles.goalCurrentValue}>
-                        {latest.value % 1 === 0 ? latest.value : latest.value.toFixed(1)} {latest.unit}
-                      </Text>
-                    ) : (
-                      <Text style={styles.goalNoData}>No data</Text>
-                    )}
-                    <Pressable onPress={() => deleteGoalMutation.mutate(goal.id)} hitSlop={8}>
-                      <Ionicons name="trash-outline" size={16} color={Colors.textTertiary} />
-                    </Pressable>
+                    <Text style={goal.currentValue == null ? styles.goalNoData : styles.goalCurrentValue}>
+                      {goal.currentValue == null ? "No data" : formatGoalValue(goal.currentValue, goal.currentUnit ?? goal.unit)}
+                    </Text>
+                    <View style={styles.goalActionRow}>
+                      <Pressable onPress={() => openEditGoal(goal)} hitSlop={8}>
+                        <Ionicons name="create-outline" size={16} color={Colors.textTertiary} />
+                      </Pressable>
+                      <Pressable onPress={() => deleteGoalMutation.mutate(goal.id)} hitSlop={8}>
+                        <Ionicons name="trash-outline" size={16} color={Colors.textTertiary} />
+                      </Pressable>
+                    </View>
+                  </View>
+                </View>
+                <View style={styles.goalMetricsRow}>
+                  <View style={styles.goalMetricBox}>
+                    <Text style={styles.goalMetricLabel}>Baseline</Text>
+                    <Text style={styles.goalMetricValue}>{formatGoalValue(goal.startValue, goal.unit ?? goal.currentUnit)}</Text>
+                  </View>
+                  <View style={styles.goalMetricBox}>
+                    <Text style={styles.goalMetricLabel}>Remaining</Text>
+                    <Text style={styles.goalMetricValue}>{goal.remainingDelta == null ? "—" : formatGoalValue(goal.remainingDelta, goal.unit ?? goal.currentUnit)}</Text>
+                  </View>
+                  <View style={styles.goalMetricBox}>
+                    <Text style={styles.goalMetricLabel}>Progress</Text>
+                    <Text style={styles.goalMetricValue}>{pct}%</Text>
                   </View>
                 </View>
                 <View style={styles.goalBarTrack}>
-                  <View style={[styles.goalBarFill, { width: `${Math.round(pct)}%` as `${number}%`, backgroundColor: barColor }]} />
+                  <View style={[styles.goalBarFill, { width: `${pct}%` as `${number}%`, backgroundColor: barColor }]} />
                 </View>
-                <Text style={styles.goalPct}>{Math.round(pct)}% to goal</Text>
+                <View style={styles.goalFooterRow}>
+                  <Text style={styles.goalPct}>{goal.isComplete ? "Goal reached" : `${pct}% to goal`}</Text>
+                  {deadline && <Text style={[styles.goalDeadline, goal.daysRemaining != null && goal.daysRemaining < 0 && styles.goalDeadlineOverdue]}>{deadline}</Text>}
+                </View>
+                {goal.notes ? <Text style={styles.goalNotes}>{goal.notes}</Text> : null}
+                <View style={styles.goalQuickActions}>
+                  <Pressable
+                    style={styles.goalQuickBtn}
+                    onPress={() => updateGoalStatusMutation.mutate({ id: goal.id, status: status === "paused" ? "active" : "paused" })}
+                  >
+                    <Text style={styles.goalQuickBtnText}>{status === "paused" ? "Resume" : "Pause"}</Text>
+                  </Pressable>
+                  <Pressable
+                    style={[styles.goalQuickBtn, styles.goalCompleteBtn]}
+                    onPress={() => updateGoalStatusMutation.mutate({ id: goal.id, status: status === "completed" ? "active" : "completed" })}
+                  >
+                    <Text style={[styles.goalQuickBtnText, styles.goalCompleteBtnText]}>{status === "completed" ? "Reopen" : "Mark Complete"}</Text>
+                  </Pressable>
+                </View>
               </View>
             );
           })
         )}
       </View>
 
-      <Modal visible={showGoalModal} transparent animationType="slide" onRequestClose={() => setShowGoalModal(false)}>
-        <TouchableWithoutFeedback onPress={() => setShowGoalModal(false)}>
+      <Modal visible={showGoalModal} transparent animationType="slide" onRequestClose={closeGoalModal}>
+        <TouchableWithoutFeedback onPress={closeGoalModal}>
           <View style={styles.modalOverlay} />
         </TouchableWithoutFeedback>
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : undefined} style={styles.modalSheet}>
           <View style={styles.modalHandle} />
-          <Text style={styles.modalTitle}>New Goal</Text>
+          <Text style={styles.modalTitle}>{editingGoal ? "Edit Goal" : "New Goal"}</Text>
 
           <Text style={styles.modalLabel}>Biomarker</Text>
           <TextInput
@@ -414,15 +509,34 @@ export default function InsightsScreen() {
             </Pressable>
           </View>
 
+          <Text style={styles.modalLabel}>Deadline Optional</Text>
+          <TextInput
+            style={styles.modalInput}
+            value={goalDeadline}
+            onChangeText={setGoalDeadline}
+            placeholder="YYYY-MM-DD"
+            placeholderTextColor={Colors.textTertiary}
+          />
+
+          <Text style={styles.modalLabel}>Notes Optional</Text>
+          <TextInput
+            style={[styles.modalInput, styles.modalTextArea]}
+            value={goalNotes}
+            onChangeText={setGoalNotes}
+            placeholder="Lifestyle plan, medication change, or doctor advice"
+            placeholderTextColor={Colors.textTertiary}
+            multiline
+          />
+
           <Pressable
             style={[styles.modalSaveBtn, (!goalBiomarker.trim() || !goalTarget.trim() || isNaN(parseFloat(goalTarget))) && { opacity: 0.5 }]}
-            onPress={() => createGoalMutation.mutate()}
-            disabled={!goalBiomarker.trim() || !goalTarget.trim() || isNaN(parseFloat(goalTarget)) || createGoalMutation.isPending}
+            onPress={() => saveGoalMutation.mutate()}
+            disabled={!goalBiomarker.trim() || !goalTarget.trim() || isNaN(parseFloat(goalTarget)) || saveGoalMutation.isPending}
           >
-            {createGoalMutation.isPending ? (
+            {saveGoalMutation.isPending ? (
               <ActivityIndicator color={Colors.textInverse} />
             ) : (
-              <Text style={styles.modalSaveBtnText}>Save Goal</Text>
+              <Text style={styles.modalSaveBtnText}>{editingGoal ? "Update Goal" : "Save Goal"}</Text>
             )}
           </Pressable>
         </KeyboardAvoidingView>
@@ -498,17 +612,37 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.card, borderRadius: 14, padding: 14, marginBottom: 10,
     borderWidth: 1, borderColor: Colors.cardBorder,
   },
-  goalCardHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 10 },
-  goalCardLeft: { flex: 1 },
+  goalCardHeader: { flexDirection: "row", alignItems: "flex-start", justifyContent: "space-between", marginBottom: 12 },
+  goalCardLeft: { flex: 1, paddingRight: 10 },
+  goalTitleRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 8 },
   goalBiomarker: { fontSize: 15, fontWeight: "600" as const, color: Colors.text },
+  goalStatusPill: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 10, backgroundColor: Colors.secondary },
+  goalStatusComplete: { backgroundColor: Colors.statusGreen + "18" },
+  goalStatusPaused: { backgroundColor: Colors.cardBorder },
+  goalStatusText: { fontSize: 10, fontWeight: "700" as const, color: Colors.textSecondary, textTransform: "uppercase" as const },
+  goalStatusTextComplete: { color: Colors.statusGreen },
   goalDirectionPill: { flexDirection: "row", alignItems: "center", gap: 4, marginTop: 4 },
   goalDirectionText: { fontSize: 12, fontWeight: "600" as const },
   goalCardRight: { alignItems: "flex-end", gap: 6 },
+  goalActionRow: { flexDirection: "row", alignItems: "center", gap: 12 },
   goalCurrentValue: { fontSize: 15, fontWeight: "700" as const, color: Colors.text },
   goalNoData: { fontSize: 13, color: Colors.textTertiary },
-  goalBarTrack: { height: 6, backgroundColor: Colors.cardBorder, borderRadius: 3, overflow: "hidden" },
-  goalBarFill: { height: "100%", borderRadius: 3 },
-  goalPct: { fontSize: 11, color: Colors.textTertiary, marginTop: 5 },
+  goalMetricsRow: { flexDirection: "row", gap: 8, marginBottom: 10 },
+  goalMetricBox: { flex: 1, backgroundColor: Colors.surfaceElevated, borderRadius: 12, paddingHorizontal: 10, paddingVertical: 9 },
+  goalMetricLabel: { fontSize: 10, color: Colors.textTertiary, marginBottom: 3, textTransform: "uppercase" as const, fontWeight: "700" as const },
+  goalMetricValue: { fontSize: 13, color: Colors.text, fontWeight: "700" as const },
+  goalBarTrack: { height: 7, backgroundColor: Colors.cardBorder, borderRadius: 4, overflow: "hidden" },
+  goalBarFill: { height: "100%", borderRadius: 4 },
+  goalFooterRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 10, marginTop: 6 },
+  goalPct: { fontSize: 11, color: Colors.textTertiary },
+  goalDeadline: { flex: 1, textAlign: "right", fontSize: 11, color: Colors.textTertiary },
+  goalDeadlineOverdue: { color: Colors.statusRed, fontWeight: "600" as const },
+  goalNotes: { fontSize: 12, color: Colors.textSecondary, lineHeight: 18, marginTop: 8 },
+  goalQuickActions: { flexDirection: "row", gap: 8, marginTop: 10 },
+  goalQuickBtn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 10, backgroundColor: Colors.surfaceElevated, borderWidth: 1, borderColor: Colors.border },
+  goalQuickBtnText: { fontSize: 12, fontWeight: "700" as const, color: Colors.textSecondary },
+  goalCompleteBtn: { backgroundColor: Colors.statusGreen + "12", borderColor: Colors.statusGreen + "33" },
+  goalCompleteBtnText: { color: Colors.statusGreen },
   modalOverlay: { flex: 1, backgroundColor: "rgba(0,0,0,0.4)" },
   modalSheet: {
     backgroundColor: Colors.surface, borderTopLeftRadius: 24, borderTopRightRadius: 24,
@@ -525,6 +659,7 @@ const styles = StyleSheet.create({
     padding: 13, fontSize: 15, color: Colors.text,
     borderWidth: 1, borderColor: Colors.border,
   },
+  modalTextArea: { minHeight: 88, textAlignVertical: "top" as const },
   directionToggle: { flexDirection: "row", gap: 12, marginTop: 4 },
   directionBtn: {
     flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center",

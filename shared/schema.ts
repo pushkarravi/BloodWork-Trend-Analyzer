@@ -219,7 +219,14 @@ export const goals = pgTable("goals", {
   biomarkerName: text("biomarker_name").notNull(),
   targetValue: real("target_value").notNull(),
   direction: text("direction").$type<"increase" | "decrease">().notNull(),
+  startValue: real("start_value"),
+  startDate: timestamp("start_date"),
+  deadline: timestamp("deadline"),
+  unit: text("unit"),
+  notes: text("notes"),
+  status: text("status").$type<"active" | "completed" | "paused">().notNull().default("active"),
   createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
 });
 
 export const timelineNarratives = pgTable("timeline_narratives", {
