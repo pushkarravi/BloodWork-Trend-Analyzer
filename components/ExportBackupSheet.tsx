@@ -18,9 +18,8 @@ import * as Print from "expo-print";
 import * as Haptics from "expo-haptics";
 import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
-import { getApiUrl } from "@/lib/query-client";
+import { getApiUrl, queryClient } from "@/lib/query-client";
 import { getToken } from "@/lib/auth-token";
-import { queryClient } from "@/lib/query-client";
 import {
   getAutoBackupSettings,
   saveAutoBackupSettings,
@@ -224,6 +223,7 @@ export default function ExportBackupSheet({ visible, onClose }: ExportBackupShee
       queryClient.invalidateQueries({ queryKey: ["/api/sessions"] });
       queryClient.invalidateQueries({ queryKey: ["/api/results"] });
       queryClient.invalidateQueries({ queryKey: ["/api/trends"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/goals"] });
 
       onClose();
       Alert.alert("Import Complete", summary.message);
@@ -349,7 +349,7 @@ export default function ExportBackupSheet({ visible, onClose }: ExportBackupShee
         </View>
 
         <Text style={styles.autoBackupHint}>
-          Backups are saved to your iPhone and visible in the Files app (VitalTrack folder). When you open the app and a backup is due, you'll also be prompted to save to iCloud Drive or another destination.
+          Backups are saved to your iPhone and visible in the Files app (VitalTrack folder). When you open the app and a backup is due, you&apos;ll also be prompted to save to iCloud Drive or another destination.
         </Text>
 
         <View style={styles.divider} />

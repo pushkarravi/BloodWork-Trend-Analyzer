@@ -81,7 +81,14 @@ CREATE TABLE "goals" (
 	"biomarker_name" text NOT NULL,
 	"target_value" real NOT NULL,
 	"direction" text NOT NULL,
-	"created_at" timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL
+	"start_value" real,
+	"start_date" timestamp,
+	"deadline" timestamp,
+	"unit" text,
+	"notes" text,
+	"status" text DEFAULT 'active' NOT NULL,
+	"created_at" timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL,
+	"updated_at" timestamp DEFAULT CURRENT_TIMESTAMP NOT NULL
 );
 --> statement-breakpoint
 CREATE TABLE "health_stories" (
