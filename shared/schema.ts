@@ -117,6 +117,55 @@ export const biomarkerRelationships = pgTable("biomarker_relationships", {
   weight: real("weight").notNull().default(0.5),
 });
 
+export const healthConditions = pgTable("health_conditions", {
+  id: serial("id").primaryKey(),
+  slug: text("slug").notNull().unique(),
+  name: text("name").notNull(),
+  category: text("category").notNull(),
+  description: text("description").notNull(),
+  createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+});
+
+export const conditionBiomarkerMappings = pgTable(
+  "condition_biomarker_mappings",
+  {
+    id: serial("id").primaryKey(),
+    conditionSlug: text("condition_slug").notNull(),
+    biomarkerName: text("biomarker_name").notNull(),
+    relevance: text("relevance").$type<"primary" | "secondary" | "contextual">().notNull().default("secondary"),
+    direction: text("direction").$type<"higher" | "lower" | "variable" | "contextual">().notNull().default("contextual"),
+    rationale: text("rationale").notNull(),
+    createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  },
+  (table) => ({
+    conditionBiomarkerUnique: uniqueIndex("condition_biomarker_mappings_condition_biomarker_idx").on(
+      table.conditionSlug,
+      table.biomarkerName,
+    ),
+  }),
+);
+
+export const userHealthConditions = pgTable(
+  "user_health_conditions",
+  {
+    id: serial("id").primaryKey(),
+    userId: varchar("user_id", { length: 256 })
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    conditionSlug: text("condition_slug").notNull(),
+    status: text("status").$type<"active" | "history" | "monitoring">().notNull().default("active"),
+    notes: text("notes"),
+    createdAt: timestamp("created_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+    updatedAt: timestamp("updated_at").default(sql`CURRENT_TIMESTAMP`).notNull(),
+  },
+  (table) => ({
+    userConditionUnique: uniqueIndex("user_health_conditions_user_condition_idx").on(
+      table.userId,
+      table.conditionSlug,
+    ),
+  }),
+);
+
 export const systemScores = pgTable(
   "system_scores",
   {
@@ -288,6 +337,9 @@ export type InsertDerivedMetric = z.infer<typeof insertDerivedMetricSchema>;
 export type TrendSnapshot = typeof trendSnapshots.$inferSelect;
 export type InsertTrendSnapshot = z.infer<typeof insertTrendSnapshotSchema>;
 export type BiomarkerRelationship = typeof biomarkerRelationships.$inferSelect;
+export type HealthCondition = typeof healthConditions.$inferSelect;
+export type ConditionBiomarkerMapping = typeof conditionBiomarkerMappings.$inferSelect;
+export type UserHealthCondition = typeof userHealthConditions.$inferSelect;
 export type SystemScore = typeof systemScores.$inferSelect;
 export type InsightScore = typeof insightScores.$inferSelect;
 export type BiomarkerExplanation = typeof biomarkerExplanations.$inferSelect;

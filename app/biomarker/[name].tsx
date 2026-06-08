@@ -32,6 +32,13 @@ type ExplanationData = {
   monitoring_note: string;
   confidence?: "high" | "medium" | "low";
   confidenceReason?: string;
+  conditionContext: {
+    conditionName: string;
+    conditionSlug: string;
+    relevance: "primary" | "secondary" | "tertiary";
+    direction: "elevates" | "lowers" | "no_direct_impact" | "complex";
+    rationale: string;
+  }[];
 };
 
 type InsightItem = {
@@ -469,6 +476,20 @@ export default function BiomarkerDetailScreen() {
                     <Text style={styles.whyBulletText}>{c}</Text>
                   </View>
                 ))}
+
+                {explanation.conditionContext.length > 0 && (
+                  <View>
+                    <Text style={styles.whySubhead}>Relevant Conditions</Text>
+                    {explanation.conditionContext.map((c, i) => (
+                      <View key={i} style={styles.whyBullet}>
+                        <View style={[styles.whyDot, { backgroundColor: Colors.primary }]} />
+                        <Text style={styles.whyBulletText}>
+                          <Text style={{ fontWeight: "600" }}>{c.conditionName}:</Text> {c.rationale}
+                        </Text>
+                      </View>
+                    ))}
+                  </View>
+                )}
 
                 <View style={styles.whyNoteCard}>
                   <Ionicons name="time-outline" size={14} color={Colors.textSecondary} />

@@ -8,6 +8,12 @@ import {
   trendSnapshots,
 } from "@shared/schema";
 import { getSystemCategory } from "./ai-explanation";
+import {
+  getConditionContextForBiomarkers,
+  getUserHealthConditions,
+  type UserConditionContextItem,
+  type UserHealthConditionSummary,
+} from "./health-conditions";
 
 export type VitalScoreGrade = "A" | "B" | "C" | "D" | "F";
 export type VitalScoreLabel = "Excellent" | "Good" | "Fair" | "Needs Attention" | "Critical";
@@ -61,12 +67,14 @@ export interface HealthOpportunity {
   biomarkerCategory: string | null;
   systemCategory: string | null;
   rationale: string;
+  conditionContext: UserConditionContextItem[];
 }
 
 export interface HealthIntelligenceResponse {
   vitalScore: VitalScoreSummary;
   momentum: MomentumSummary;
   opportunities: HealthOpportunity[];
+  selectedConditions: UserHealthConditionSummary[];
 }
 
 type SessionRow = typeof bloodTestSessions.$inferSelect;
@@ -444,6 +452,10 @@ export async function computeOpportunities(userId: string, limit = 5): Promise<H
 
   const trendMap = new Map(trends.map((trend) => [trend.biomarkerName, trend]));
   const resultMap = new Map(results.map((result) => [result.biomarkerName, result]));
+  const conditionContextByBiomarker = await getConditionContextForBiomarkers(
+    userId,
+    insights.map((insight) => insight.biomarkerName),
+  );
 
   const scored = insights.map((insight) => {
     const result = resultMap.get(insight.biomarkerName);
@@ -477,6 +489,7 @@ export async function computeOpportunities(userId: string, limit = 5): Promise<H
         trend?.trendClassification ?? null,
         estimatedVitalScoreGain,
       ),
+      conditionContext: conditionContextByBiomarker.get(insight.biomarkerName) ?? [],
     } satisfies HealthOpportunity;
   });
 
@@ -486,13 +499,14 @@ export async function computeOpportunities(userId: string, limit = 5): Promise<H
 }
 
 export async function getHealthIntelligence(userId: string): Promise<HealthIntelligenceResponse> {
-  const [vitalScore, momentum, opportunities] = await Promise.all([
+  const [vitalScore, momentum, opportunities, selectedConditions] = await Promise.all([
     computeVitalScore(userId),
     computeMomentum(userId),
     computeOpportunities(userId, 5),
+    getUserHealthConditions(userId),
   ]);
 
-  return { vitalScore, momentum, opportunities };
+  return { vitalScore, momentum, opportunities, selectedConditions };
 }
 
 export const healthIntelligenceSystemWeights = SYSTEM_WEIGHTS;
