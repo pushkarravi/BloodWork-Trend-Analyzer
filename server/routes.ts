@@ -13,6 +13,13 @@ import { computeBaselines, detectOutliers } from "./baselines";
 import { detectChangeEvents } from "./change-events";
 import { generateHealthStory, getLatestHealthStory } from "./health-story";
 import { getHealthIntelligence } from "./health-intelligence";
+import {
+  getConditionCatalog,
+  getConditionContextForBiomarker,
+  getUserHealthConditions,
+  replaceUserHealthConditions,
+  type UserConditionSelection,
+} from "./health-conditions";
 import { generateTimelineNarrative, getAllTimelineNarratives } from "./timeline-narrative";
 import { getOrCreateExplanation, getSystemCategory } from "./ai-explanation";
 import { db } from "./db";
@@ -1098,6 +1105,44 @@ Return ONLY valid JSON:
     }
   });
 
+  app.get("/api/health-conditions", async (req: Request, res: Response) => {
+    try {
+      const [catalog, selected] = await Promise.all([
+        getConditionCatalog(),
+        getUserHealthConditions(req.userId),
+      ]);
+      res.json({ catalog, selected });
+    } catch (error) {
+      console.error("Error fetching health conditions:", error);
+      res.status(500).json({ error: "Failed to fetch health conditions" });
+    }
+  });
+
+  app.put("/api/health-conditions", async (req: Request, res: Response) => {
+    try {
+      const selections = Array.isArray(req.body?.selections) ? req.body.selections : null;
+      if (!selections) {
+        return res.status(400).json({ error: "Selections array is required" });
+      }
+
+      const normalizedSelections: UserConditionSelection[] = selections.map((selection: any) => ({
+        conditionSlug: String(selection.conditionSlug ?? "").trim(),
+        status: selection.status === "past" || selection.status === "watching" ? selection.status : "active",
+        notes: typeof selection.notes === "string" && selection.notes.trim().length > 0 ? selection.notes.trim() : null,
+      })).filter((selection: UserConditionSelection) => selection.conditionSlug.length > 0);
+
+      const selected = await replaceUserHealthConditions(req.userId, normalizedSelections);
+      const catalog = await getConditionCatalog();
+      res.json({ catalog, selected });
+    } catch (error) {
+      console.error("Error updating health conditions:", error);
+      const message = error instanceof Error && error.message.startsWith("Unknown condition")
+        ? error.message
+        : "Failed to update health conditions";
+      res.status(message.startsWith("Unknown condition") ? 400 : 500).json({ error: message });
+    }
+  });
+
   app.get("/api/insights", async (req: Request, res: Response) => {
     try {
       const ranked = await db
@@ -1243,7 +1288,8 @@ Return ONLY valid JSON:
       if (!explanation) {
         return res.status(404).json({ error: "No results found for this biomarker in the latest session" });
       }
-      res.json(explanation);
+      const conditionContext = await getConditionContextForBiomarker(req.userId, name);
+      res.json({ ...explanation, conditionContext });
     } catch (error: any) {
       if (error?.message === "MODEL_FORMAT_ERROR") {
         return res.status(422).json({ error: "AI model returned invalid format — please retry" });
@@ -1727,11 +1773,21 @@ Return ONLY valid JSON:
           if (topOpportunity) {
             doc.font("Helvetica-Bold").fontSize(9).fillColor(C_BLACK)
               .text("Top Opportunity", MARGIN + 245, healthY + 58);
-            doc.font("Helvetica").fontSize(9).fillColor(C_GREY)
-              .text(`${topOpportunity.biomarkerName}: approximately +${topOpportunity.estimatedVitalScoreGain.toFixed(1)} VitalScore points`, MARGIN + 245, healthY + 72, { width: CONTENT_W - 265 });
+          doc.font("Helvetica").fontSize(9).fillColor(C_GREY)
+            .text(`${topOpportunity.biomarkerName}: approximately +${topOpportunity.estimatedVitalScoreGain.toFixed(1)} VitalScore points`, MARGIN + 245, healthY + 72, { width: CONTENT_W - 265 });
           }
 
-          doc.y = healthY + 104;
+          if (healthIntelligence.selectedConditions.length > 0) {
+            ensureSpace(40);
+            doc.moveDown(0.6);
+            doc.font("Helvetica-Bold").fontSize(9).fillColor(C_BLACK)
+              .text("Selected Health Conditions", MARGIN + 14, doc.y);
+            doc.font("Helvetica").fontSize(9).fillColor(C_GREY)
+              .text(healthIntelligence.selectedConditions.map(c => c.conditionName).join(", "), MARGIN + 14, doc.y + 12, { width: CONTENT_W - 28 });
+            doc.moveDown(0.4);
+          }
+
+          doc.y = healthY + 104 + (healthIntelligence.selectedConditions.length > 0 ? 40 : 0);
           doc.moveDown(0.4);
         }
 

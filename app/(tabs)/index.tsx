@@ -70,6 +70,12 @@ type HealthIntelligenceData = {
     label: string;
   };
   opportunities: HealthOpportunity[];
+  selectedConditions: {
+    conditionName: string;
+    conditionSlug: string;
+    status: "active" | "past" | "watching";
+    notes: string | null;
+  }[];
 };
 
 function getVitalScoreColor(score: number | null | undefined) {
@@ -208,6 +214,22 @@ function VitalScoreCard({
               <Feather name="chevron-right" size={15} color={Colors.textTertiary} />
             </Pressable>
           ))}
+        </View>
+      )}
+
+      {data.selectedConditions.length > 0 && (
+        <View style={styles.conditionsSection}>
+          <View style={styles.conditionsHeader}>
+            <Ionicons name="medical-outline" size={14} color={Colors.primary} />
+            <Text style={styles.conditionsHeaderText}>Your Conditions</Text>
+          </View>
+          <View style={styles.conditionsList}>
+            {data.selectedConditions.map((condition) => (
+              <View key={condition.conditionSlug} style={styles.conditionChip}>
+                <Text style={styles.conditionChipText}>{condition.conditionName}</Text>
+              </View>
+            ))}
+          </View>
         </View>
       )}
     </View>
@@ -1326,6 +1348,43 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.textTertiary,
     marginTop: 2,
+  },
+  conditionsSection: {
+    marginTop: 16,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: Colors.cardBorder,
+  },
+  conditionsHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 8,
+  },
+  conditionsHeaderText: {
+    fontSize: 12,
+    fontWeight: "800" as const,
+    color: Colors.primary,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.6,
+  },
+  conditionsList: {
+    flexDirection: "row",
+    flexWrap: "wrap",
+    gap: 8,
+  },
+  conditionChip: {
+    backgroundColor: Colors.surfaceElevated,
+    borderRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderWidth: 1,
+    borderColor: Colors.cardBorder,
+  },
+  conditionChipText: {
+    fontSize: 12,
+    fontWeight: "600" as const,
+    color: Colors.text,
   },
   storyCard: {
     backgroundColor: Colors.card,
