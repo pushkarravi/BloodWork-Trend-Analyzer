@@ -12,6 +12,7 @@ import { computeRiskScores } from "./risk-scores";
 import { computeBaselines, detectOutliers } from "./baselines";
 import { detectChangeEvents } from "./change-events";
 import { generateHealthStory, getLatestHealthStory } from "./health-story";
+import { getHealthIntelligence } from "./health-intelligence";
 import { generateTimelineNarrative, getAllTimelineNarratives } from "./timeline-narrative";
 import { getOrCreateExplanation, getSystemCategory } from "./ai-explanation";
 import { db } from "./db";
@@ -1087,6 +1088,16 @@ Return ONLY valid JSON:
     }
   });
 
+  app.get("/api/health-intelligence", async (req: Request, res: Response) => {
+    try {
+      const healthIntelligence = await getHealthIntelligence(req.userId);
+      res.json(healthIntelligence);
+    } catch (error) {
+      console.error("Error fetching health intelligence:", error);
+      res.status(500).json({ error: "Failed to fetch health intelligence" });
+    }
+  });
+
   app.get("/api/insights", async (req: Request, res: Response) => {
     try {
       const ranked = await db
@@ -1551,12 +1562,13 @@ Return ONLY valid JSON:
         }
       }
 
-      // System scores, insight scores, trends, goals
-      const [scores, topInsights, trendRows, goalRows] = await Promise.all([
+      // System scores, insight scores, trends, goals, and Health Intelligence
+      const [scores, topInsights, trendRows, goalRows, healthIntelligence] = await Promise.all([
         db.select().from(systemScores).where(eq(systemScores.userId, userId)),
         db.select().from(insightScores).where(eq(insightScores.userId, userId)).orderBy(insightScores.rank).limit(3),
         db.select().from(trendSnapshots).where(eq(trendSnapshots.userId, userId)),
         db.select().from(goals).where(eq(goals.userId, userId)),
+        getHealthIntelligence(userId),
       ]);
       const trendMap = new Map<string, typeof trendRows[0]>();
       for (const t of trendRows) trendMap.set(t.biomarkerName, t);
@@ -1685,6 +1697,43 @@ Return ONLY valid JSON:
         // Divider
         doc.save().rect(MARGIN, doc.y, CONTENT_W, 1).fillColor("#E5E7EB").fill().restore();
         doc.moveDown(0.8);
+
+        // ── HEALTH INTELLIGENCE ─────────────────────
+        if (healthIntelligence.vitalScore.score !== null) {
+          sectionTitle("Health Intelligence Summary");
+          ensureSpace(118);
+          const healthY = doc.y;
+          const vitalScore = healthIntelligence.vitalScore;
+          const momentum = healthIntelligence.momentum;
+          const scoreColor = vitalScore.score >= 80 ? C_GREEN : vitalScore.score >= 70 ? C_ORANGE : C_RED;
+          doc.save().roundedRect(MARGIN, healthY, CONTENT_W, 96, 8).fillColor("#F9FAFB").fill()
+            .roundedRect(MARGIN, healthY, CONTENT_W, 96, 8).strokeColor("#E5E7EB").stroke().restore();
+
+          doc.font("Helvetica-Bold").fontSize(8).fillColor(C_PRIMARY)
+            .text("VITALSCORE", MARGIN + 14, healthY + 12, { characterSpacing: 0.5 });
+          doc.font("Helvetica-Bold").fontSize(34).fillColor(scoreColor)
+            .text(`${Math.round(vitalScore.score)}`, MARGIN + 14, healthY + 24, { width: 70 });
+          doc.font("Helvetica-Bold").fontSize(14).fillColor(scoreColor)
+            .text(vitalScore.grade ?? "", MARGIN + 84, healthY + 31, { width: 35 });
+          doc.font("Helvetica").fontSize(9).fillColor(C_GREY)
+            .text(`${vitalScore.label} • ${vitalScore.confidence} confidence • ${vitalScore.biomarkerCount} biomarkers`, MARGIN + 14, healthY + 63, { width: 210 });
+
+          doc.font("Helvetica-Bold").fontSize(9).fillColor(C_BLACK)
+            .text("Momentum", MARGIN + 245, healthY + 14);
+          doc.font("Helvetica").fontSize(9).fillColor(C_GREY)
+            .text(momentum.label, MARGIN + 245, healthY + 28, { width: CONTENT_W - 265 });
+
+          const topOpportunity = healthIntelligence.opportunities[0];
+          if (topOpportunity) {
+            doc.font("Helvetica-Bold").fontSize(9).fillColor(C_BLACK)
+              .text("Top Opportunity", MARGIN + 245, healthY + 58);
+            doc.font("Helvetica").fontSize(9).fillColor(C_GREY)
+              .text(`${topOpportunity.biomarkerName}: approximately +${topOpportunity.estimatedVitalScoreGain.toFixed(1)} VitalScore points`, MARGIN + 245, healthY + 72, { width: CONTENT_W - 265 });
+          }
+
+          doc.y = healthY + 104;
+          doc.moveDown(0.4);
+        }
 
         // ── PHENOTYPIC AGE ────────────────────────
         if (phenoAge !== null) {
