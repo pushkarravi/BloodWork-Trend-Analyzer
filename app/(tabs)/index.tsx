@@ -31,6 +31,189 @@ if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental
   UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
+type HealthOpportunity = {
+  biomarkerName: string;
+  scoreImpact: number;
+  estimatedVitalScoreGain: number;
+  riskScore: number;
+  confidenceScore: number;
+  confidenceLevel: "high" | "medium" | "low";
+  trendClassification: string | null;
+  currentValue: number | null;
+  unit: string | null;
+  status: string | null;
+  biomarkerCategory: string | null;
+  systemCategory: string | null;
+  rationale: string;
+};
+
+type HealthIntelligenceData = {
+  vitalScore: {
+    score: number | null;
+    grade: "A" | "B" | "C" | "D" | "F" | null;
+    label: string;
+    confidence: "high" | "medium" | "low";
+    biomarkerCount: number;
+    systemBreakdown: {
+      key: string;
+      label: string;
+      score: number;
+      weight: number;
+      biomarkerCount: number;
+      source: "system_scores" | "latest_results";
+    }[];
+  };
+  momentum: {
+    direction: "improving" | "stable" | "declining" | "insufficient_data";
+    delta: number | null;
+    percentage: number | null;
+    label: string;
+  };
+  opportunities: HealthOpportunity[];
+};
+
+function getVitalScoreColor(score: number | null | undefined) {
+  if (score == null) return Colors.textTertiary;
+  if (score >= 80) return Colors.statusGreen;
+  if (score >= 70) return "#E65100";
+  return Colors.statusRed;
+}
+
+function getMomentumMeta(direction: HealthIntelligenceData["momentum"]["direction"]) {
+  if (direction === "improving") {
+    return { icon: "trending-up" as const, color: Colors.statusGreen, label: "Improving" };
+  }
+  if (direction === "declining") {
+    return { icon: "trending-down" as const, color: Colors.statusRed, label: "Declining" };
+  }
+  if (direction === "stable") {
+    return { icon: "remove" as const, color: Colors.textTertiary, label: "Stable" };
+  }
+  return { icon: "information-circle-outline" as const, color: Colors.textTertiary, label: "More data needed" };
+}
+
+function VitalScoreCard({
+  data,
+  loading,
+}: {
+  data?: HealthIntelligenceData;
+  loading: boolean;
+}) {
+  if (loading && !data) {
+    return (
+      <View style={styles.vitalScoreCard}>
+        <View style={styles.vitalScoreHeader}>
+          <View style={styles.vitalScoreIcon}>
+            <Ionicons name="pulse" size={18} color={Colors.textInverse} />
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.vitalScoreEyebrow}>Health Intelligence</Text>
+            <Text style={styles.vitalScoreTitle}>Calculating VitalScore…</Text>
+          </View>
+        </View>
+        <View style={styles.vitalScoreSkeleton} />
+        <View style={[styles.vitalScoreSkeleton, { width: "72%" }]} />
+      </View>
+    );
+  }
+
+  if (!data?.vitalScore?.score) return null;
+
+  const score = data.vitalScore.score;
+  const scoreColor = getVitalScoreColor(score);
+  const momentumMeta = getMomentumMeta(data.momentum.direction);
+  const topSystems = data.vitalScore.systemBreakdown
+    .slice()
+    .sort((a, b) => a.score - b.score)
+    .slice(0, 2);
+
+  return (
+    <View style={styles.vitalScoreCard}>
+      <View style={styles.vitalScoreHeader}>
+        <View style={styles.vitalScoreIcon}>
+          <Ionicons name="pulse" size={18} color={Colors.textInverse} />
+        </View>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.vitalScoreEyebrow}>Health Intelligence</Text>
+          <Text style={styles.vitalScoreTitle}>VitalScore</Text>
+        </View>
+        <View style={[styles.vitalScoreGradeBadge, { borderColor: scoreColor + "55" }]}>
+          <Text style={[styles.vitalScoreGrade, { color: scoreColor }]}>{data.vitalScore.grade}</Text>
+        </View>
+      </View>
+
+      <View style={styles.vitalScoreMainRow}>
+        <View>
+          <Text style={[styles.vitalScoreNumber, { color: scoreColor }]}>{Math.round(score)}</Text>
+          <Text style={styles.vitalScoreLabel}>{data.vitalScore.label}</Text>
+        </View>
+        <View style={styles.momentumPill}>
+          <Ionicons name={momentumMeta.icon} size={14} color={momentumMeta.color} />
+          <Text style={[styles.momentumText, { color: momentumMeta.color }]}>
+            {data.momentum.delta == null
+              ? momentumMeta.label
+              : `${data.momentum.delta > 0 ? "+" : ""}${data.momentum.delta.toFixed(1)} pts`}
+          </Text>
+        </View>
+      </View>
+
+      <Text style={styles.vitalScoreDescription}>{data.momentum.label}</Text>
+
+      {topSystems.length > 0 && (
+        <View style={styles.systemMiniGrid}>
+          {topSystems.map((system) => (
+            <View key={system.key} style={styles.systemMiniItem}>
+              <Text style={styles.systemMiniLabel}>{system.label}</Text>
+              <View style={styles.systemMiniBarTrack}>
+                <View
+                  style={[
+                    styles.systemMiniBarFill,
+                    {
+                      width: `${Math.max(4, Math.min(100, system.score))}%`,
+                      backgroundColor: getVitalScoreColor(system.score),
+                    },
+                  ]}
+                />
+              </View>
+              <Text style={styles.systemMiniScore}>{Math.round(system.score)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+
+      {data.opportunities.length > 0 && (
+        <View style={styles.opportunitySection}>
+          <View style={styles.opportunityHeader}>
+            <Ionicons name="flash-outline" size={14} color={Colors.primary} />
+            <Text style={styles.opportunityHeaderText}>Fastest wins</Text>
+          </View>
+          {data.opportunities.slice(0, 3).map((item) => (
+            <Pressable
+              key={item.biomarkerName}
+              style={({ pressed }) => [styles.opportunityRow, pressed && { opacity: 0.75 }]}
+              onPress={() =>
+                router.push({
+                  pathname: "/biomarker/[name]",
+                  params: { name: item.biomarkerName },
+                })
+              }
+            >
+              <View style={styles.opportunityBullet} />
+              <View style={styles.opportunityInfo}>
+                <Text style={styles.opportunityName}>{item.biomarkerName}</Text>
+                <Text style={styles.opportunityMeta} numberOfLines={1}>
+                  {item.systemCategory ?? item.biomarkerCategory ?? "Biomarker"} • +{item.estimatedVitalScoreGain.toFixed(1)} potential pts
+                </Text>
+              </View>
+              <Feather name="chevron-right" size={15} color={Colors.textTertiary} />
+            </Pressable>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
 function CollapsibleSection({
   title,
   count,
@@ -131,6 +314,16 @@ export default function DashboardScreen() {
     enabled: isAuthenticated,
   });
 
+  const {
+    data: healthIntelligence,
+    isLoading: healthIntelligenceLoading,
+    refetch: refetchHealthIntelligence,
+  } = useQuery<HealthIntelligenceData>({
+    queryKey: ["/api/health-intelligence"],
+    enabled: isAuthenticated,
+    retry: 1,
+  });
+
   const queryClient = useQueryClient();
 
   const {
@@ -155,6 +348,16 @@ export default function DashboardScreen() {
     enabled: isAuthenticated,
     retry: 1,
   });
+
+  const handleRefresh = useCallback(() => {
+    void Promise.all([
+      refetch(),
+      refetchHealthIntelligence(),
+      queryClient.invalidateQueries({ queryKey: ["/api/health-story"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/change-events"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/timeline-narrative"] }),
+    ]);
+  }, [queryClient, refetch, refetchHealthIntelligence]);
 
   const trendMap = useMemo(() => {
     const map = new Map<string, any>();
@@ -240,7 +443,7 @@ export default function DashboardScreen() {
       }}
       contentInsetAdjustmentBehavior="automatic"
       refreshControl={
-        <RefreshControl refreshing={isRefetching} onRefresh={refetch} tintColor={Colors.primary} />
+        <RefreshControl refreshing={isRefetching} onRefresh={handleRefresh} tintColor={Colors.primary} />
       }
     >
       <View style={styles.header}>
@@ -317,6 +520,10 @@ export default function DashboardScreen() {
             <Text style={styles.reportRetry}>Retry</Text>
           </Pressable>
         </View>
+      )}
+
+      {hasData && (
+        <VitalScoreCard data={healthIntelligence} loading={healthIntelligenceLoading} />
       )}
 
       {(storyLoading || healthStoryData || storyError) && (
@@ -943,6 +1150,182 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600" as const,
     color: Colors.primary,
+  },
+  vitalScoreCard: {
+    backgroundColor: Colors.card,
+    borderRadius: 20,
+    padding: 18,
+    marginHorizontal: 20,
+    marginBottom: 16,
+    borderWidth: 1.5,
+    borderColor: Colors.primary + "28",
+    shadowColor: Colors.primary,
+    shadowOpacity: 0.08,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 2,
+  },
+  vitalScoreHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 14,
+  },
+  vitalScoreIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    backgroundColor: Colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  vitalScoreEyebrow: {
+    fontSize: 11,
+    fontWeight: "700" as const,
+    color: Colors.primary,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.7,
+  },
+  vitalScoreTitle: {
+    fontSize: 17,
+    fontWeight: "800" as const,
+    color: Colors.text,
+    marginTop: 1,
+  },
+  vitalScoreGradeBadge: {
+    minWidth: 38,
+    height: 32,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    backgroundColor: Colors.surfaceElevated,
+  },
+  vitalScoreGrade: {
+    fontSize: 16,
+    fontWeight: "800" as const,
+  },
+  vitalScoreMainRow: {
+    flexDirection: "row",
+    alignItems: "flex-start",
+    justifyContent: "space-between",
+    gap: 16,
+  },
+  vitalScoreNumber: {
+    fontSize: 52,
+    lineHeight: 58,
+    fontWeight: "800" as const,
+    letterSpacing: -1.5,
+  },
+  vitalScoreLabel: {
+    fontSize: 13,
+    fontWeight: "700" as const,
+    color: Colors.textSecondary,
+    marginTop: -2,
+  },
+  momentumPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 999,
+    backgroundColor: Colors.surfaceElevated,
+    marginTop: 8,
+  },
+  momentumText: {
+    fontSize: 12,
+    fontWeight: "800" as const,
+  },
+  vitalScoreDescription: {
+    fontSize: 13,
+    lineHeight: 19,
+    color: Colors.textSecondary,
+    marginTop: 10,
+  },
+  vitalScoreSkeleton: {
+    height: 12,
+    borderRadius: 999,
+    backgroundColor: Colors.surfaceElevated,
+    marginTop: 10,
+    width: "88%",
+  },
+  systemMiniGrid: {
+    gap: 10,
+    marginTop: 16,
+  },
+  systemMiniItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+  },
+  systemMiniLabel: {
+    width: 128,
+    fontSize: 12,
+    fontWeight: "700" as const,
+    color: Colors.textSecondary,
+  },
+  systemMiniBarTrack: {
+    flex: 1,
+    height: 7,
+    borderRadius: 999,
+    overflow: "hidden",
+    backgroundColor: Colors.surfaceElevated,
+  },
+  systemMiniBarFill: {
+    height: "100%",
+    borderRadius: 999,
+  },
+  systemMiniScore: {
+    width: 32,
+    textAlign: "right" as const,
+    fontSize: 12,
+    fontWeight: "800" as const,
+    color: Colors.text,
+  },
+  opportunitySection: {
+    marginTop: 16,
+    paddingTop: 14,
+    borderTopWidth: 1,
+    borderTopColor: Colors.cardBorder,
+  },
+  opportunityHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    marginBottom: 8,
+  },
+  opportunityHeaderText: {
+    fontSize: 12,
+    fontWeight: "800" as const,
+    color: Colors.primary,
+    textTransform: "uppercase" as const,
+    letterSpacing: 0.6,
+  },
+  opportunityRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 8,
+    gap: 10,
+  },
+  opportunityBullet: {
+    width: 7,
+    height: 7,
+    borderRadius: 999,
+    backgroundColor: Colors.primary,
+  },
+  opportunityInfo: {
+    flex: 1,
+  },
+  opportunityName: {
+    fontSize: 13,
+    fontWeight: "700" as const,
+    color: Colors.text,
+  },
+  opportunityMeta: {
+    fontSize: 11,
+    color: Colors.textTertiary,
+    marginTop: 2,
   },
   storyCard: {
     backgroundColor: Colors.card,
