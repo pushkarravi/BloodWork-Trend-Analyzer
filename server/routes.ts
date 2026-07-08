@@ -125,7 +125,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Never widen the trust scope in production to avoid token confusion attacks.
       const acceptedAudiences = ["com.vitaltrack"];
       if (process.env.NODE_ENV !== "production") {
-        acceptedAudiences.push("host.exp.exponent");
+        acceptedAudiences.push("host.exp.Exponent");
       }
       let lastErr: unknown;
       let verified = false;
