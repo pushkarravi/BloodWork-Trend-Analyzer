@@ -10,16 +10,17 @@ export function registerUnauthorizedHandler(fn: () => void): void {
 
 /**
  * Gets the base URL for the Express API server (e.g., "https://your-domain.replit.dev:5000")
- * In development, falls back to localhost:5000 when the env var is not injected.
+ * EXPO_PUBLIC_DOMAIN is injected by the `npm run expo:dev` script automatically.
+ * If it is missing, we surface a clear error rather than silently pointing at
+ * an unreachable address (localhost is the device itself on a physical phone).
  */
 export function getApiUrl(): string {
   const host = process.env.EXPO_PUBLIC_DOMAIN;
   if (!host) {
-    if (__DEV__) {
-      return "http://localhost:5000/";
-    }
     throw new Error(
-      "EXPO_PUBLIC_DOMAIN is not set — check your environment configuration",
+      __DEV__
+        ? "Cannot connect to the server.\n\nMake sure you started the app with 'npm run expo:dev' (not 'npx expo start' directly) — that script sets the server URL automatically."
+        : "Server URL not configured. Please reinstall or contact support.",
     );
   }
   return new URL(`https://${host}`).href;
