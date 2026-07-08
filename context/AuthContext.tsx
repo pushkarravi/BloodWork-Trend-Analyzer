@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { Platform } from "react-native";
+import { fetch } from "expo/fetch";
 import { getApiUrl, queryClient, registerUnauthorizedHandler } from "@/lib/query-client";
 import { getToken, setToken, loadToken } from "@/lib/auth-token";
 

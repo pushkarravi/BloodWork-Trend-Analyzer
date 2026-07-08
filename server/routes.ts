@@ -118,21 +118,33 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Verify Apple identity token signature against Apple's public keys (JWKS).
       // Extract email from the *verified* payload — never trust body-supplied email
       // for account linking (prevents account-takeover via forged body email).
-      let appleUserId: string;
+      let appleUserId = "";
       let verifiedEmail: string | null = null;
-      try {
-        const { payload } = await jwtVerify(identityToken, appleJWKS, {
-          issuer: "https://appleid.apple.com",
-          audience: "com.vitaltrack",
-        });
-        if (!payload.sub) throw new Error("Missing sub claim");
-        appleUserId = payload.sub;
-        verifiedEmail =
-          typeof payload.email === "string"
-            ? payload.email.trim().toLowerCase()
-            : null;
-      } catch (err) {
-        console.error("Apple identity token verification failed:", err);
+      // Accept both the production bundle ID and the Expo Go client ID so
+      // sign-in works in development (Expo Go) and in production builds.
+      const acceptedAudiences = ["com.vitaltrack", "host.exp.exponent"];
+      let lastErr: unknown;
+      let verified = false;
+      for (const aud of acceptedAudiences) {
+        try {
+          const { payload } = await jwtVerify(identityToken, appleJWKS, {
+            issuer: "https://appleid.apple.com",
+            audience: aud,
+          });
+          if (!payload.sub) throw new Error("Missing sub claim");
+          appleUserId = payload.sub;
+          verifiedEmail =
+            typeof payload.email === "string"
+              ? payload.email.trim().toLowerCase()
+              : null;
+          verified = true;
+          break;
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!verified) {
+        console.error("Apple identity token verification failed:", lastErr);
         return res.status(400).json({ error: "Invalid Apple identity token" });
       }
 
