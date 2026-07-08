@@ -9,11 +9,19 @@ export function registerUnauthorizedHandler(fn: () => void): void {
 }
 
 /**
- * Gets the base URL for the Express API server (e.g., "https://your-domain.replit.dev")
+ * Gets the base URL for the Express API server (e.g., "https://your-domain.replit.dev:5000")
+ * In development, falls back to localhost:5000 when the env var is not injected.
  */
 export function getApiUrl(): string {
   const host = process.env.EXPO_PUBLIC_DOMAIN;
-  if (!host) throw new Error("EXPO_PUBLIC_DOMAIN is not set");
+  if (!host) {
+    if (__DEV__) {
+      return "http://localhost:5000/";
+    }
+    throw new Error(
+      "EXPO_PUBLIC_DOMAIN is not set — check your environment configuration",
+    );
+  }
   return new URL(`https://${host}`).href;
 }
 

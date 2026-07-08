@@ -120,9 +120,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // for account linking (prevents account-takeover via forged body email).
       let appleUserId = "";
       let verifiedEmail: string | null = null;
-      // Accept both the production bundle ID and the Expo Go client ID so
-      // sign-in works in development (Expo Go) and in production builds.
-      const acceptedAudiences = ["com.vitaltrack", "host.exp.exponent"];
+      // Always accept the production bundle ID. In non-production environments
+      // also accept the Expo Go client ID so sign-in works during development.
+      // Never widen the trust scope in production to avoid token confusion attacks.
+      const acceptedAudiences = ["com.vitaltrack"];
+      if (process.env.NODE_ENV !== "production") {
+        acceptedAudiences.push("host.exp.exponent");
+      }
       let lastErr: unknown;
       let verified = false;
       for (const aud of acceptedAudiences) {

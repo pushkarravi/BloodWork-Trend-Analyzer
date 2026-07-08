@@ -45,7 +45,20 @@ export default function WelcomeScreen() {
       await loginWithApple(credential.identityToken, credential.email ?? null, fullName);
     } catch (err: any) {
       if (err?.code !== "ERR_REQUEST_CANCELED") {
-        Alert.alert("Sign In Failed", err.message || "Please try again.");
+        const isTokenError =
+          __DEV__ &&
+          (err.message?.includes("Invalid Apple identity token") ||
+            err.message?.includes("400:") ||
+            err.message?.includes("401:"));
+        if (isTokenError) {
+          Alert.alert(
+            "Apple Sign In Unavailable in Development",
+            "Apple Sign In requires the published app. Use email/password to sign in while testing in Expo Go.",
+            [{ text: "Use Email Instead", onPress: () => router.push("/auth/login") }],
+          );
+        } else {
+          Alert.alert("Sign In Failed", err.message || "Please try again.");
+        }
       }
     } finally {
       setAppleLoading(false);
