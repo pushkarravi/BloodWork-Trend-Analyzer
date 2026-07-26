@@ -26,6 +26,12 @@ export default function RegisterScreen() {
   const [error, setError] = useState("");
 
   const handleRegister = async () => {
+    if (__DEV__) {
+      console.log(
+        "[Register] button pressed:",
+        JSON.stringify({ emailLength: email.length, passwordLength: password.length, confirmLength: confirmPassword.length, loading }),
+      );
+    }
     setError("");
     const trimmedEmail = email.trim().toLowerCase();
     if (!trimmedEmail || !password) {
@@ -42,6 +48,10 @@ export default function RegisterScreen() {
     }
     if (password !== confirmPassword) {
       setError("Passwords do not match.");
+      return;
+    }
+    if (typeof register !== "function") {
+      setError("Authentication is not ready. Please restart the app.");
       return;
     }
     try {
@@ -64,7 +74,7 @@ export default function RegisterScreen() {
           styles.container,
           { paddingBottom: insets.bottom + 32 },
         ]}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
       >
         <Text style={styles.heading}>Create account</Text>
         <Text style={styles.subheading}>Start tracking your health journey</Text>
@@ -113,7 +123,9 @@ export default function RegisterScreen() {
         <Pressable
           style={[styles.registerBtn, loading && { opacity: 0.7 }, { marginTop: 32 }]}
           onPress={handleRegister}
-          disabled={loading}
+          disabled={!!loading}
+          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+          pressRetentionOffset={{ top: 20, left: 20, bottom: 20, right: 20 }}
         >
           {loading ? (
             <ActivityIndicator color="#fff" />

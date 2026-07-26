@@ -31,6 +31,10 @@ export default function LoginScreen() {
       setError("Email and password are required.");
       return;
     }
+    if (typeof login !== "function") {
+      setError("Authentication is not ready. Please restart the app.");
+      return;
+    }
     try {
       setLoading(true);
       await login(trimmedEmail, password);
@@ -51,7 +55,7 @@ export default function LoginScreen() {
           styles.container,
           { paddingBottom: insets.bottom + 32 },
         ]}
-        keyboardShouldPersistTaps="handled"
+        keyboardShouldPersistTaps="always"
       >
         <Text style={styles.heading}>Welcome back</Text>
         <Text style={styles.subheading}>Sign in to your VitalTrack account</Text>
@@ -92,7 +96,9 @@ export default function LoginScreen() {
         <Pressable
           style={[styles.loginBtn, loading && { opacity: 0.7 }]}
           onPress={handleLogin}
-          disabled={loading}
+          disabled={!!loading}
+          hitSlop={{ top: 16, bottom: 16, left: 16, right: 16 }}
+          pressRetentionOffset={{ top: 20, left: 20, bottom: 20, right: 20 }}
         >
           {loading ? (
             <ActivityIndicator color="#fff" />
