@@ -114,6 +114,65 @@ shared/
 - Classification: improving (moving toward optimal), worsening (moving away), stable (<5% change)
 - Frontend shows trend badges on biomarker detail and trend icons on dashboard
 
+## Building for a Physical iPhone (Apple Sign In)
+
+Apple Sign In cannot work in Expo Go because the native shell is Expo Go's bundle ID, not `com.vitaltrack`. Apple's servers reject the credential before it reaches your app. The fix is a **development build** — a custom native binary compiled from this project with the correct bundle ID installed directly on your iPhone.
+
+### One-time setup (do this once per machine)
+
+1. **Install EAS CLI globally** (already done in this project's environment):
+   ```
+   npm install -g eas-cli
+   ```
+
+2. **Log in to your Expo account**:
+   ```
+   eas login
+   ```
+
+3. **Link this project to your Expo account**:
+   ```
+   eas init
+   ```
+   This writes an `extra.eas.projectId` into `app.json`. Commit that change.
+
+4. **Apple Developer portal** — In your Apple Developer account at [developer.apple.com](https://developer.apple.com):
+   - Go to **Certificates, Identifiers & Profiles → Identifiers**
+   - Find or create the App ID `com.vitaltrack`
+   - Enable the **Sign In with Apple** capability
+   - Save changes
+
+5. *(Optional)* Add your Apple Team ID to `app.json` under `expo.ios.teamId` — EAS can auto-detect it from your credentials, so this is only needed if the build fails to find it.
+
+### Building
+
+```bash
+eas build --platform ios --profile development
+```
+
+EAS will:
+- Auto-manage your signing certificate and provisioning profile (answer **Y** when prompted)
+- Build the app in the cloud (~10–20 min)
+- Provide a QR code / link to install the `.ipa` on your iPhone
+
+### Installing on your iPhone
+
+- Open the EAS build link on your iPhone and tap **Install**
+- Trust the developer profile in **Settings → General → VPN & Device Management**
+- Open **VitalTrack** (not Expo Go) — it will connect to your running Metro server
+
+### Running Metro (same as before)
+
+The Metro workflow in Replit still starts with `npm run expo:dev`. Your VitalTrack dev client app will connect to it automatically via the QR code or the `exp://` URL shown in the terminal. Hot reloading works exactly like Expo Go.
+
+### Rebuilding
+
+You only need to rebuild when you change **native** code (add/remove packages with native modules, change `app.json` entitlements). Pure JS/TypeScript changes hot-reload without a rebuild.
+
+```bash
+eas build --platform ios --profile development
+```
+
 ## Dependencies
 - @expo-google-fonts/inter - Custom typography
 - expo-image-picker - Camera and photo library access
