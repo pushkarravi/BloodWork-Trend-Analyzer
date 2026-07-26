@@ -39,19 +39,17 @@ function ConsentOnlyStack() {
 }
 
 function AuthGatedNav() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isLoading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
 
   useEffect(() => {
     if (isLoading) return;
-    const inAuthGroup = segments[0] === "auth";
-    if (!isAuthenticated && !inAuthGroup) {
-      router.replace("/auth/welcome");
-    } else if (isAuthenticated && inAuthGroup) {
+    // Redirect away from auth screens — they're no longer used
+    if (segments[0] === "auth") {
       router.replace("/");
     }
-  }, [isAuthenticated, isLoading, segments]);
+  }, [isLoading, segments]);
 
   if (isLoading) return null;
 

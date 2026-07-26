@@ -56,7 +56,7 @@ type ConditionSelectionPayload = {
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const queryClient = useQueryClient();
-  const { user, logout, deleteAccount } = useAuth();
+  const { deleteAccount } = useAuth();
   const [deleting, setDeleting] = useState(false);
   const [backupSheetVisible, setBackupSheetVisible] = useState(false);
   const [backupSettings, setBackupSettings] = useState<AutoBackupSettings>({
@@ -110,17 +110,6 @@ export default function SettingsScreen() {
     setBackupSheetVisible(false);
     await refreshBackupSettings();
   }, [refreshBackupSettings]);
-
-  const handleLogout = () => {
-    Alert.alert(
-      "Sign Out",
-      "Are you sure you want to sign out?",
-      [
-        { text: "Cancel", style: "cancel" },
-        { text: "Sign Out", style: "destructive", onPress: logout },
-      ],
-    );
-  };
 
   const handleToggleCondition = useCallback(async (conditionSlug: string) => {
     if (!conditionsData || saveConditions.isPending) return;
@@ -198,7 +187,7 @@ export default function SettingsScreen() {
               </View>
               <View style={styles.rowContent}>
                 <Text style={styles.rowLabel}>Email</Text>
-                <Text style={styles.rowValue}>{user?.email ?? "—"}</Text>
+                <Text style={styles.rowValue}>VitalTrack</Text>
               </View>
             </View>
           </View>
@@ -309,23 +298,6 @@ export default function SettingsScreen() {
               Backups are saved to your iPhone and visible in the Files app. When you open VitalTrack and a backup is due, you'll be prompted to also save to iCloud Drive.
             </Text>
           )}
-        </View>
-
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Session</Text>
-          <View style={styles.card}>
-            <Pressable style={styles.row} onPress={handleLogout}>
-              <View style={[styles.rowIcon, { backgroundColor: Colors.warningLight }]}>
-                <Ionicons name="log-out-outline" size={20} color={Colors.warning} />
-              </View>
-              <View style={styles.rowContent}>
-                <Text style={[styles.rowLabel, { color: Colors.text, fontFamily: "Inter_500Medium" }]}>
-                  Sign Out
-                </Text>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={Colors.textTertiary} />
-            </Pressable>
-          </View>
         </View>
 
         <View style={styles.section}>

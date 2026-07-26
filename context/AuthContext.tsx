@@ -1,5 +1,7 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
 import { Platform } from "react-native";
+import * as SecureStore from "expo-secure-store";
+import * as Crypto from "expo-crypto";
 import { fetch } from "expo/fetch";
 import { getApiUrl, queryClient, registerUnauthorizedHandler } from "@/lib/query-client";
 import { getToken, setToken, loadToken } from "@/lib/auth-token";
@@ -13,9 +15,6 @@ type AuthContextType = {
   user: AuthUser | null;
   isLoading: boolean;
   isAuthenticated: boolean;
-  login: (email: string, password: string) => Promise<void>;
-  register: (email: string, password: string) => Promise<void>;
-  loginWithApple: (identityToken: string, email: string | null, fullName: string | null) => Promise<void>;
   logout: () => void;
   deleteAccount: () => Promise<void>;
 };
@@ -26,15 +25,35 @@ const defaultAuth: AuthContextType = {
   user: null,
   isLoading: true,
   isAuthenticated: false,
-  login: async () => {},
-  register: async () => {},
-  loginWithApple: async () => {},
   logout: () => {},
   deleteAccount: async () => {},
 };
 
 export function useAuth(): AuthContextType {
   return useContext(AuthContext) ?? defaultAuth;
+}
+
+const DEVICE_ID_KEY = "vitaltrack_device_id";
+
+async function getOrCreateDeviceId(): Promise<string> {
+  try {
+    if (Platform.OS === "web") {
+      let id = typeof localStorage !== "undefined" ? localStorage.getItem(DEVICE_ID_KEY) : null;
+      if (!id) {
+        id = Crypto.randomUUID();
+        if (typeof localStorage !== "undefined") localStorage.setItem(DEVICE_ID_KEY, id);
+      }
+      return id;
+    }
+    let id = await SecureStore.getItemAsync(DEVICE_ID_KEY);
+    if (!id) {
+      id = Crypto.randomUUID();
+      await SecureStore.setItemAsync(DEVICE_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return Crypto.randomUUID();
+  }
 }
 
 async function authFetch(route: string, method: string, body?: object): Promise<Response> {
@@ -55,69 +74,54 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     (async () => {
-      const token = await loadToken();
-      if (token) {
-        try {
+      try {
+        // 1. Try existing token
+        const token = await loadToken();
+        if (token) {
           const res = await authFetch("/api/auth/me", "GET");
           if (res.ok) {
             const data = await res.json();
             setUser(data.user);
-          } else {
-            setToken(null);
+            setIsLoading(false);
+            return;
           }
-        } catch {
+          // Token invalid — clear it and fall through to auto-register
           setToken(null);
         }
+
+        // 2. Auto-register a device account — no login UI needed
+        const deviceId = await getOrCreateDeviceId();
+        const email = `device-${deviceId}@vitaltrack.local`;
+        const password = deviceId;
+
+        // Try login first (device account may already exist)
+        const loginRes = await authFetch("/api/auth/login", "POST", { email, password });
+        if (loginRes.ok) {
+          const data = await loginRes.json();
+          setToken(data.token);
+          setUser(data.user);
+          setIsLoading(false);
+          return;
+        }
+
+        // Not yet registered — create it
+        const regRes = await authFetch("/api/auth/register", "POST", { email, password });
+        if (regRes.ok) {
+          const data = await regRes.json();
+          setToken(data.token);
+          setUser(data.user);
+        }
+      } catch {
+        // Network failure on startup — continue as unauthenticated, app will retry
+      } finally {
+        setIsLoading(false);
       }
-      setIsLoading(false);
     })();
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = await authFetch("/api/auth/login", "POST", { email, password });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error((err as any).error || "Login failed");
-    }
-    const data = await res.json();
-    setToken(data.token);
-    setUser(data.user);
-    queryClient.clear();
-  }, []);
-
-  const register = useCallback(async (email: string, password: string) => {
-    const res = await authFetch("/api/auth/register", "POST", { email, password });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error((err as any).error || "Registration failed");
-    }
-    const data = await res.json();
-    setToken(data.token);
-    setUser(data.user);
-    queryClient.clear();
-  }, []);
-
-  const loginWithApple = useCallback(async (
-    identityToken: string,
-    email: string | null,
-    fullName: string | null,
-  ) => {
-    const res = await authFetch("/api/auth/apple", "POST", { identityToken, email, fullName });
-    if (__DEV__) console.log("[AppleSignIn] server response status:", res.status);
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error((err as any).error || "Apple sign in failed");
-    }
-    const data = await res.json();
-    setToken(data.token);
-    setUser(data.user);
-    queryClient.clear();
-  }, []);
-
   const logout = useCallback(() => {
-    setToken(null);
-    setUser(null);
-    queryClient.clear();
+    // No-op: this app has no login UI, so "logout" is meaningless.
+    // Kept so settings screen doesn't crash if the button is somehow shown.
   }, []);
 
   useEffect(() => {
@@ -141,9 +145,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         isLoading,
         isAuthenticated: !!user,
-        login,
-        register,
-        loginWithApple,
         logout,
         deleteAccount,
       }}
