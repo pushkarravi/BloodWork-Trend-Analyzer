@@ -36,6 +36,12 @@ export default function WelcomeScreen() {
           AppleAuthentication.AppleAuthenticationScope.EMAIL,
         ],
       });
+      if (__DEV__) {
+        console.log(
+          "[AppleSignIn] credential received, identityToken length:",
+          credential?.identityToken?.length ?? 0,
+        );
+      }
       if (!credential.identityToken) throw new Error("No identity token");
       const fullName = credential.fullName
         ? [credential.fullName.givenName, credential.fullName.familyName]
@@ -43,9 +49,16 @@ export default function WelcomeScreen() {
             .join(" ")
         : null;
       await loginWithApple(credential.identityToken, credential.email ?? null, fullName);
+      if (__DEV__) console.log("[AppleSignIn] login complete, user authenticated");
     } catch (err: any) {
+      if (__DEV__) {
+        console.log("[AppleSignIn] failed:", err?.code ?? "(no code)", err?.message ?? String(err));
+      }
       if (err?.code !== "ERR_REQUEST_CANCELED") {
-        Alert.alert("Sign In Failed", err.message || "Please try again.");
+        // Defer the alert: iOS silently drops alerts presented while the
+        // Apple sheet is still dismissing, which hides real errors.
+        const message = err?.message || "Please try again.";
+        setTimeout(() => Alert.alert("Sign In Failed", message), 700);
       }
     } finally {
       setAppleLoading(false);

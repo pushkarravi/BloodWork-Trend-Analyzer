@@ -103,6 +103,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     fullName: string | null,
   ) => {
     const res = await authFetch("/api/auth/apple", "POST", { identityToken, email, fullName });
+    if (__DEV__) console.log("[AppleSignIn] server response status:", res.status);
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
       throw new Error((err as any).error || "Apple sign in failed");
