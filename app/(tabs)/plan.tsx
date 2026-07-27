@@ -15,6 +15,7 @@ import { Feather, Ionicons, MaterialCommunityIcons } from "@expo/vector-icons";
 import * as Haptics from "expo-haptics";
 import Colors from "@/constants/colors";
 import { apiRequest } from "@/lib/query-client";
+import { useAuth } from "@/context/AuthContext";
 import { ConfidenceBadge } from "@/components/ConfidenceBadge";
 import { MedicalDisclaimer } from "@/components/MedicalDisclaimer";
 
@@ -48,6 +49,7 @@ const CUSTOM_NOTE_BG = "#E8EAF6";
 export default function PlanScreen() {
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
+  const { isAuthenticated } = useAuth();
 
   const [plan, setPlan] = useState<PlanItem[]>([]);
   const [planConfidence, setPlanConfidence] = useState<"high" | "medium" | "low" | null>(null);
@@ -57,6 +59,7 @@ export default function PlanScreen() {
 
   const { data: results } = useQuery<any[]>({
     queryKey: ["/api/results"],
+    enabled: isAuthenticated,
   });
 
   const generateMutation = useMutation({

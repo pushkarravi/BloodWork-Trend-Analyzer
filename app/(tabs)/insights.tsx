@@ -17,6 +17,7 @@ import { useRouter } from "expo-router";
 import { Ionicons } from "@expo/vector-icons";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import Colors from "@/constants/colors";
+import { useAuth } from "@/context/AuthContext";
 import { StatusBadge, getStatusColor } from "@/components/StatusBadge";
 import { apiRequest } from "@/lib/query-client";
 
@@ -136,13 +137,16 @@ function RiskBar({ score }: { score: number }) {
 export default function InsightsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const { isAuthenticated } = useAuth();
 
   const { data, isLoading, isError, refetch } = useQuery<InsightsResponse>({
     queryKey: ["/api/insights"],
+    enabled: isAuthenticated,
   });
 
   const { data: trendData } = useQuery<any[]>({
     queryKey: ["/api/trends"],
+    enabled: isAuthenticated,
   });
   const trendMap = React.useMemo(() => {
     const m: Record<string, any> = {};
@@ -151,7 +155,10 @@ export default function InsightsScreen() {
   }, [trendData]);
 
   const qc = useQueryClient();
-  const { data: goalsList = [] } = useQuery<Goal[]>({ queryKey: ["/api/goals"] });
+  const { data: goalsList = [] } = useQuery<Goal[]>({
+    queryKey: ["/api/goals"],
+    enabled: isAuthenticated,
+  });
 
   const [showGoalModal, setShowGoalModal] = useState(false);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);

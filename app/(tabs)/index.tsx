@@ -23,6 +23,7 @@ import ExportBackupSheet from "@/components/ExportBackupSheet";
 import { ConfidenceBadge } from "@/components/ConfidenceBadge";
 import { MedicalDisclaimer } from "@/components/MedicalDisclaimer";
 import { apiRequest } from "@/lib/query-client";
+import { useAuth } from "@/context/AuthContext";
 import * as FileSystem from "expo-file-system/legacy";
 import * as Sharing from "expo-sharing";
 
@@ -279,6 +280,7 @@ function CollapsibleSection({
 export default function DashboardScreen() {
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
+  const { isAuthenticated } = useAuth();
   const [exportSheetVisible, setExportSheetVisible] = useState(false);
   const [reportLoading, setReportLoading] = useState(false);
   const [reportError, setReportError] = useState<string | null>(null);
@@ -321,17 +323,17 @@ export default function DashboardScreen() {
     isRefetching,
   } = useQuery<any[]>({
     queryKey: ["/api/results"],
-    enabled: true,
+    enabled: isAuthenticated,
   });
 
   const { data: sessions } = useQuery<any[]>({
     queryKey: ["/api/sessions"],
-    enabled: true,
+    enabled: isAuthenticated,
   });
 
   const { data: trends } = useQuery<any[]>({
     queryKey: ["/api/trends"],
-    enabled: true,
+    enabled: isAuthenticated,
   });
 
   const {
@@ -340,7 +342,7 @@ export default function DashboardScreen() {
     refetch: refetchHealthIntelligence,
   } = useQuery<HealthIntelligenceData>({
     queryKey: ["/api/health-intelligence"],
-    enabled: true,
+    enabled: isAuthenticated,
     retry: 1,
   });
 
@@ -353,19 +355,19 @@ export default function DashboardScreen() {
     refetch: refetchStory,
   } = useQuery<{ narrative: string; confidence: "high" | "medium" | "low"; confidenceReason: string }>({
     queryKey: ["/api/health-story"],
-    enabled: true,
+    enabled: isAuthenticated,
     retry: 1,
   });
 
   const { data: changeEventsList } = useQuery<any[]>({
     queryKey: ["/api/change-events"],
-    enabled: true,
+    enabled: isAuthenticated,
     retry: 1,
   });
 
   const { data: timelineEntries } = useQuery<any[]>({
     queryKey: ["/api/timeline-narrative"],
-    enabled: true,
+    enabled: isAuthenticated,
     retry: 1,
   });
 

@@ -15,6 +15,7 @@ import { router } from "expo-router";
 import { Feather, Ionicons } from "@expo/vector-icons";
 import Colors from "@/constants/colors";
 import { getStatusColor } from "@/components/StatusBadge";
+import { useAuth } from "@/context/AuthContext";
 
 type SortMode = "date" | "name" | "status";
 type FilterStatus = "all" | "normal" | "attention" | "critical";
@@ -22,15 +23,20 @@ type FilterStatus = "all" | "normal" | "attention" | "critical";
 export default function TimelineScreen() {
   const insets = useSafeAreaInsets();
   const webTopInset = Platform.OS === "web" ? 67 : 0;
+  const { isAuthenticated } = useAuth();
 
   const [sortMode, setSortMode] = useState<SortMode>("date");
   const [filterStatus, setFilterStatus] = useState<FilterStatus>("all");
 
   const { data: results, isLoading, isError, refetch, isRefetching } = useQuery<any[]>({
     queryKey: ["/api/results"],
+    enabled: isAuthenticated,
   });
 
-  const { data: sessions = [] } = useQuery<any[]>({ queryKey: ["/api/sessions"] });
+  const { data: sessions = [] } = useQuery<any[]>({
+    queryKey: ["/api/sessions"],
+    enabled: isAuthenticated,
+  });
 
   const tagsByDate = useMemo(() => {
     const map: Record<string, string[]> = {};
