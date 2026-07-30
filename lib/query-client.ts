@@ -17,9 +17,12 @@ export function registerUnauthorizedHandler(fn: () => void): void {
 export function getApiUrl(): string {
   const host = process.env.EXPO_PUBLIC_DOMAIN;
   if (!host) {
+    const debugInfo = __DEV__
+      ? `\n\nDebug: EXPO_PUBLIC_DOMAIN=${process.env.EXPO_PUBLIC_DOMAIN || "(not set)"}`
+      : "";
     throw new Error(
       __DEV__
-        ? "Cannot connect to the server.\n\nMake sure you started the app with 'npm run expo:dev' (not 'npx expo start' directly) — that script sets the server URL automatically."
+        ? `Cannot connect to the server.\n\nMake sure you started the app with 'npm run expo:dev' (not 'npx expo start' directly) — that script sets the server URL automatically.${debugInfo}`
         : "Server URL not configured. Please reinstall or contact support.",
     );
   }
