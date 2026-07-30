@@ -57,15 +57,33 @@ async function getOrCreateDeviceId(): Promise<string> {
 }
 
 async function authFetch(route: string, method: string, body?: object): Promise<Response> {
-  const url = new URL(route, getApiUrl());
-  const token = getToken();
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-  return fetch(url.toString(), {
-    method,
-    headers,
-    body: body ? JSON.stringify(body) : undefined,
-  });
+  try {
+    const url = new URL(route, getApiUrl());
+    const token = getToken();
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    
+    // Add 10-second timeout to prevent infinite hangs
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+    
+    try {
+      const response = await fetch(url.toString(), {
+        method,
+        headers,
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+      return response;
+    } catch (error) {
+      clearTimeout(timeoutId);
+      throw error;
+    }
+  } catch (error) {
+    console.error(`[Auth] ${method} ${route} failed:`, error instanceof Error ? error.message : error);
+    throw error;
+  }
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -111,8 +129,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           setToken(data.token);
           setUser(data.user);
         }
-      } catch {
+      } catch (error) {
         // Network failure on startup — continue as unauthenticated, app will retry
+        console.error("[Auth] Initialization failed:", error instanceof Error ? error.message : error);
       } finally {
         setIsLoading(false);
       }
